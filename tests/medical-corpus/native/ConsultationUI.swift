@@ -124,7 +124,7 @@ final class ConsultationUI: XCTestCase {
         let text=app.textViews.firstMatch
         XCTAssertTrue(text.waitForExistence(timeout:8),app.debugDescription)
         let prompt=try XCTUnwrap(text.value as? String)
-        for marker in ["Compare the selected records","Осмотр","Глюкоза","HDL","СВЕРЕННЫЙ ТЕКСТ ВЛОЖЕНИЯ"] {
+        for marker in ["Compare the selected records","Осмотр","Дата по бланку: 2026-01-08","Глюкоза","HDL","СВЕРЕННЫЙ ТЕКСТ ВЛОЖЕНИЯ"] {
             XCTAssertTrue(prompt.contains(marker),marker+" in "+prompt)
         }
         for marker in ["QA signed note.pdf","example@example.org","НЕСВЕРЕННЫЙ ИСХОДНИК"] {

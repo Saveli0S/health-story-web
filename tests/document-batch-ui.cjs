@@ -34,7 +34,7 @@ const text=(name,body)=>file(name,'text/plain',Buffer.from(body));
      current().files.push({id:'consult-attachment',name:'Частный исходник QA.pdf',category:'Заключения',date:'2026-10-22',
        clinicalText:'Учебное заключение QA. Контакт example@example.org.',raw:'НЕСВЕРЕННАЯ СТРОКА QA'});
      current().files.push({id:'consult-panel',name:'Второй бланк QA.pdf',category:'Лаборатория',date:'2026-10-23',
-       lab:{name:'Биохимия контроль QA',date:'2026-10-23',category:'Биохимия',rows:[{name:'Учебный показатель панели',value:'12',unit:'ед/л'}]}});
+       lab:{name:'Биохимия контроль QA',date:'',documentDate:'2026-10-23',category:'Биохимия',rows:[{name:'Учебный показатель панели',value:'12',unit:'ед/л'}]}});
      if(!saveState())throw Error('Fixture storage is unavailable');
    });
    await go('?new=consultation&example=risk');
@@ -57,6 +57,11 @@ const text=(name,body)=>file(name,'text/plain',Buffer.from(body));
    await submit('Проверить запрос');const prompt=await field('prompt').inputValue();
    assert.match(prompt,/диабета/);assert.match(prompt,/4.8/);assert.match(prompt,/Терапевт/);
    assert.match(prompt,/Учебный показатель панели/);assert.match(prompt,/Учебное заключение QA/);
+   const reports=JSON.parse(prompt.slice(prompt.indexOf('\n\n{')+2)).анализы;
+   const fallback=reports.find(report=>report.исследование==='Биохимия контроль QA');
+   assert.equal(fallback['Дата по бланку'],'2026-10-23');assert.equal(Object.hasOwn(fallback,'дата'),false);
+   const confirmed=reports.find(report=>report!==fallback);
+   assert.match(confirmed.дата,/^\d{4}-\d{2}-\d{2}$/);assert.equal(Object.hasOwn(confirmed,'Дата по бланку'),false);
    assert.doesNotMatch(prompt,/Гемоглобин|Белова|Волкова|example@example.org|Частный исходник|НЕСВЕРЕННАЯ СТРОКА/);
    await go('?section=labs&view=prevention');
    for(const [tag,title] of [['Прививка','Прививка от гриппа'],['Флюорография','Флюорография органов грудной клетки'],['Анализ крови','Общий анализ крови']]){

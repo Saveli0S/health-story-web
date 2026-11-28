@@ -180,10 +180,13 @@ function consultContext(selected){
       results.push(result);
     }
     if(!results.length)continue;
-    (data.анализы??=[]).push({дата:info.date,исследование:reportTitleForAI(info,lab),результаты:results});
-    addRef('lab',lab.id,info.name+' · '+dateLabel(info.date));
+    const sampleDate=info.dateEstimated?'':info.date;
+    const documentDate=sampleDate?'':info.documentDate;
+    const dateFields=documentDate?{'Дата по бланку':documentDate}:{дата:sampleDate||''};
+    (data.анализы??=[]).push({...dateFields,исследование:reportTitleForAI(info,lab),результаты:results});
+    addRef('lab',lab.id,[info.name,dateLabel(sampleDate||documentDate),documentDate?'Дата по бланку':''].filter(Boolean).join(' · '));
   }
-  data.анализы?.sort((a,b)=>a.дата.localeCompare(b.дата));
+  data.анализы?.sort((a,b)=>(a.дата??a['Дата по бланку']).localeCompare(b.дата??b['Дата по бланку']));
   return {data:JSON.parse(JSON.stringify(data,(_,v)=>typeof v==='string'?cleanClinicalText(v):v)),refs};
 }
 function prepareConsult(f){

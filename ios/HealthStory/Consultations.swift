@@ -71,8 +71,9 @@ struct ConsultationDraft {
                 let reportTitle=name.isEmpty ? "Лабораторное исследование":name
                 let clinicalTitle=reportTitle==filename || reportTitle==URL(fileURLWithPath:filename).deletingPathExtension().lastPathComponent ?
                     "Лабораторное исследование":reportTitle
-                let sampleDate=caption(lab,"date"),documentDate=caption(lab,"documentDate")
-                let date=sampleDate.isEmpty ? documentDate:sampleDate
+                let sampleDate=lab["dateEstimated"] as? Bool == true ? "":caption(lab,"date")
+                let documentDate=caption(lab,"documentDate")
+                let date=sampleDate.isEmpty && !documentDate.isEmpty ? "Дата по бланку: "+documentDate:sampleDate
                 let text=rows.map{ r in ["name","value","unit","specimen","range"].map{caption(r,$0)}.filter{!$0.isEmpty}.joined(separator:" · ") }
                 let details=[date,caption(lab,"laboratory"),caption(lab,"category"),"Показателей: \(rows.count)"].filter{!$0.isEmpty}.joined(separator:" · ")
                 list.append(tagged(.init(id:"lab:"+id,kind:"lab",recordID:id,label:reportTitle,details:details,
