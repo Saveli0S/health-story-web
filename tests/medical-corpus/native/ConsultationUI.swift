@@ -56,7 +56,7 @@ final class ConsultationUI: XCTestCase {
     func testConsultationFromSyntheticArchive() throws {
         let app=openHistory()
         app.buttons["Новая консультация"].tap()
-        app.buttons.matching(NSPredicate(format:"label CONTAINS 'Выбрать данные'")).firstMatch.tap()
+        app.buttons["consult-choose-data"].tap()
         let pick=app.switches.matching(NSPredicate(format:"label CONTAINS 'Эпизод QA'")).firstMatch
         for _ in 0..<6 where !pick.isHittable || !app.frame.intersects(pick.frame) {app.swipeUp()}
         for offset in [0.88, 0.85, 0.93] where pick.value as? String != "1" {
@@ -98,7 +98,7 @@ final class ConsultationUI: XCTestCase {
         let question=app.textFields["Что нужно разобрать?"]
         XCTAssertTrue(question.waitForExistence(timeout:8))
         question.tap();question.typeText("Compare the selected records")
-        let open=app.buttons.matching(NSPredicate(format:"label CONTAINS 'Выбрать данные'")).firstMatch
+        let open=app.buttons["consult-choose-data"]
         reach(open,in:app);open.tap()
         XCTAssertTrue(app.navigationBars["Выбрать данные"].waitForExistence(timeout:8))
         func select(_ id:String,query:String){

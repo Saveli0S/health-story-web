@@ -192,6 +192,7 @@ private struct ConsultationComposer:View {
     @State private var templateID=""
     @State private var error=""
     @State private var selected=Set<String>()
+    @State private var selectingSources=false
     @State private var prepared: String?
     @State private var validation=JournalFormValidation()
     init(journal: DeviceJournal, owner: String, initialSource: String? = nil) {
@@ -216,11 +217,17 @@ private struct ConsultationComposer:View {
                     .journalField("consultation-question",validation.visible(issues))
             }
             Section("Данные для запроса"){
-                NavigationLink {
-                    ConsultationSourceSelection(sources:all,initial:selected){selected=$0}
-                } label: {
-                    LabeledContent("Выбрать данные",value:chosen.isEmpty ? "":"Выбрано: \(chosen.count)")
-                }
+                Button{
+                    selectingSources=true
+                } label:{
+                    HStack{
+                        Text("Выбрать данные")
+                        Spacer()
+                        if !chosen.isEmpty {Text("Выбрано: \(chosen.count)").foregroundStyle(.secondary)}
+                        Image(systemName:"chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+                    }
+                }.accessibilityLabel("Выбрать данные").accessibilityValue(chosen.isEmpty ? "":"Выбрано: \(chosen.count)")
+                    .accessibilityIdentifier("consult-choose-data")
                 ForEach(chosen.prefix(3)){source in
                     Text(source.label).font(.subheadline).lineLimit(2)
                 }
@@ -242,6 +249,9 @@ private struct ConsultationComposer:View {
                 } catch {self.error=error.localizedDescription}
             }.disabled(!journal.editable || journal.busy)
         }.journalValidation(validation).journalBackground().navigationTitle("Новая консультация")
+            .navigationDestination(isPresented:$selectingSources){
+                ConsultationSourceSelection(sources:all,initial:selected){selected=$0}
+            }
             .navigationDestination(item:$prepared){id in ConsultationRecord(journal:journal,owner:owner,id:id)}
         .toolbar{ToolbarItem(placement:.cancellationAction){Button("Закрыть"){dismiss()}}}
     }
