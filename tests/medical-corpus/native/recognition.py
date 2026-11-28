@@ -23,7 +23,8 @@ for file in args.dropFirst(2) {
         let url=URL(fileURLWithPath:file)
         var record:[String:Any] = ["file": url.lastPathComponent]
         do {
-            let doc=try ClinicalOCR.read(Data(contentsOf:url),mime:url.pathExtension=="txt" ? "text/plain":"")
+            let lab=url.deletingLastPathComponent().lastPathComponent=="labs"
+            let doc=try ClinicalOCR.read(Data(contentsOf:url),mime:url.pathExtension=="txt" ? "text/plain":"",pdfRows:lab,labLayout:js)
             let text=doc.text
             record["warnings"]=doc.warnings
             record["uncertainLineCount"]=doc.uncertainLines.count

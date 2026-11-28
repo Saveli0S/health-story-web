@@ -21,6 +21,31 @@ test('a PDF written column by column keeps each value and unit with its own test
   assert.equal(parse(text).rows[1].unit,'г/л');
 });
 
+test('ruled cells retain wrapped references without using values or ranges from neighbouring rows',()=>{
+  const xs=[4,12,55,69,84,116],ys=[7,21,39,65,85,100];
+  const width=120,height=110,ink=new Uint8Array(width*height);
+  for(const y of ys)for(let x=4;x<=116;x++)ink[y*width+x]=1;
+  for(const x of xs)for(let y=7;y<=100;y++)ink[y*width+x]=1;
+  const [grid]=ctx.labPageGrids(width,height,at=>Boolean(ink[at]));
+  assert(grid);
+  const cell=(text,x,y,confidence)=>({text,x:x/width,y:y/height,confidence});
+  const cells=[cell('Показатели',14,13),cell('Резу 14.10.2021',56,13),cell('льтат 20.05.2021',70,13),cell('Hopмa',86,13),
+    cell('Общий белок, г/л',14,27),cell('76,4',56,27),cell('65 - 85 г/л',87,27),
+    cell('Альбумин, г/л',14,50),cell('42',71,50),cell('35 - 50',87,50),cell('34 - 48',87,57),
+    cell('Мочевина, ммоль/л',14,70),cell('3,87',56,70),cell('5,19',71,70),cell('2,6 - 8,3',86,78),
+    cell('Креатинин, мкмоль/л',14,92),cell('76,8',56,92),cell('63 - 115',86,89),cell('52 - 98',86,96)];
+  const extracted=ctx.labPositionedGrid(cells,grid);
+  const report=parse(extracted.join('\n'));
+  assert.equal(report.documentDate,'2021-10-14');
+  assert.deepEqual(JSON.parse(JSON.stringify(report.rows.map(({name,value,range})=>[name,value,range]))),[
+    ['Общий белок','76,4','65–85 г/л'],['Мочевина','3,87','2,6–8,3'],['Креатинин','76,8','63–115 52–98']
+  ]);
+  cells.find(item=>item.text==='2,6 - 8,3').confidence=.4;
+  assert.equal(parse(ctx.labPositionedGrid(cells,grid).join('\n')).rows[1].range,'2,6–8,3 (?)');
+  const unbounded=parse(ctx.markUncertainLabGrid('Мочевина 3,87 ммоль/л 63 - 115'));
+  assert.equal(unbounded.rows[0].range,'?');
+});
+
 test('repeated results with an unspecified specimen share a series across documents',()=>{
   for(const name of ['Глюкоза','Мочевина']){
     const row={...glucose,name};

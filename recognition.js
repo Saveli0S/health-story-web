@@ -95,19 +95,37 @@ function uncertainLines(tsv,page){
   }
   return [...lines.values()].filter(l=>l.unclear).map(l=>({page,text:l.words.map(w=>w.text).join(' '),words:l.words.filter(w=>w.confidence>=0&&w.confidence<65)}));
 }
-function pdfTableText(items,viewport){
+function pdfTableText(items,viewport,grids=[]){
   // A PDF can store one whole column before the next one. Match cells by baseline.
   const cells=items.filter(item=>typeof item.str==='string'&&item.str.trim()).map(item=>{
     const [x,y]=viewport.convertToViewportPoint(item.transform[4],item.transform[5]);
-    return {x,y,text:item.str.trim(),height:item.height};
+    return {x,y,text:item.str.trim(),height:item.height,width:item.width};
   }).sort((a,b)=>a.y-b.y||a.x-b.x);
+  const normalized=grids.length?cells.map(cell=>({x:(cell.x+Math.min(cell.height,cell.width||0)*.3)/viewport.width,
+    y:(cell.y-cell.height*.27)/viewport.height,text:cell.text})):[];
+  return labTextWithGrid(normalized,grids,cells,viewport.height);
+}
+function labTextWithGrid(positioned,grids,cells,height){
+  const ruled=grids.flatMap(grid=>{
+    const lines=labPositionedGrid(positioned,grid);
+    return lines?[{start:grid.ys[0],end:grid.ys.at(-1),lines}]:[];
+  });
   const rows=[];
   for(const cell of cells){
+    const center=(cell.y-cell.height*.27)/height;
+    if(ruled.some(grid=>center>=grid.start&&center<grid.end))continue;
     const row=rows.at(-1);
     if(row&&cell.y-row.y<=Math.max(1,Math.min(row.height,cell.height)*.3))row.cells.push(cell);
     else rows.push({y:cell.y,height:cell.height,cells:[cell]});
   }
-  return rows.map(row=>row.cells.sort((a,b)=>a.x-b.x).map(cell=>cell.text).join(' ')).join('\n');
+  const text=[...rows.map(row=>({start:row.y/height||0,lines:[row.cells.sort((a,b)=>a.x-b.x).map(cell=>cell.text).join(' ')]})),...ruled]
+    .sort((a,b)=>a.start-b.start).flatMap(row=>row.lines).join('\n');
+  return grids.length&&!ruled.length?markUncertainLabGrid(text):text;
+}
+function labCanvasGrids(canvas){
+  const {width,height}=canvas;
+  const pixels=canvas.getContext('2d').getImageData(0,0,width,height).data;
+  return labPageGrids(width,height,at=>pixels[at*4]<175);
 }
 function pdfDocumentText(items){
   const lines=[];
@@ -175,9 +193,20 @@ async function recognizeDocument(blob,pdf,progress,issues=[],{pdfRows=false}={})
         errorHandler:()=>{}
       });
     }
+    const grids=pdfRows?labCanvasGrids(image):[];
     const ruled=pdfRows&&removeTableRules(image);
     const {data}=await worker.recognize(image,{preserve_interword_spaces:ruled?'1':'0'},{text:true,tsv:true});
     issues.push(...uncertainLines(data.tsv,pageNumber));
+    if(grids.length){
+      const cells=data.tsv.split('\n').flatMap(line=>{
+        const [level,,,,,,left,top,width,height,confidence,...words]=line.split('\t');
+        const text=words.join(' ').trim();
+        return level==='5'&&text?[{x:+left,y:+top+Number(height)*.77,height:+height,width:+width,confidence:Number(confidence)/100,text}]:[];
+      }).sort((a,b)=>a.y-b.y||a.x-b.x);
+      const positioned=cells.map(cell=>({x:(cell.x+cell.width*.5)/image.width,y:(cell.y-cell.height*.27)/image.height,text:cell.text,confidence:cell.confidence}));
+      if(grids.some(grid=>labPositionedGrid(positioned,grid)))return labTextWithGrid(positioned,grids,cells,image.height);
+      return markUncertainLabGrid(data.text.trim());
+    }
     return data.text.trim();
   }
   try{
@@ -191,7 +220,12 @@ async function recognizeDocument(blob,pdf,progress,issues=[],{pdfRows=false}={})
     for(let n=1;n<=documentPdf.numPages;n++){
       pageNumber=n;stage='Страница '+n+' из '+documentPdf.numPages+' · ';progress(stage+'Чтение текста…');
       const page=await documentPdf.getPage(n), content=await page.getTextContent();
-      let result=pdfRows?pdfTableText(content.items,page.getViewport({scale:1})):pdfDocumentText(content.items);
+      let grids=[];
+      if(pdfRows&&content.items.length){
+        const canvas=await drawPaper(page,1150);
+        try{grids=labCanvasGrids(canvas);}finally{canvas.width=canvas.height=1;}
+      }
+      let result=pdfRows?pdfTableText(content.items,page.getViewport({scale:1}),grids):pdfDocumentText(content.items);
       const hasText=(result.match(/[\p{L}\p{N}]/gu)||[]).length>=10;
       // Some scans have a small selectable header/footer over a full-page raster.
       let scan=!hasText;

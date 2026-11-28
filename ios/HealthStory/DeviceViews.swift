@@ -883,7 +883,7 @@ private struct VisitEditor: View {
                 let parser=try ClinicalImport()
                 for file in files {
                     let result=await Task.detached {
-                        do {return try ClinicalOCR.read(file.bytes,mime:file.mime)}
+                        do {return try ClinicalOCR.read(file.bytes,mime:file.mime,pdfRows:file.category=="Лаборатория")}
                         catch {return RecognizedDocument(warnings:[error.localizedDescription])}
                     }.value
                     guard let index=draft.files.firstIndex(where:{$0.id==file.id}) else {continue}
