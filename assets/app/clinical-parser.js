@@ -364,7 +364,111 @@ const labRangeLabel=/^(?:референс(?:ный\s+(?:диапазон|инт�
 function labPrintRange(text){
   return text.replace(labRangeLabel,'').trim().replace(/(\d)\s*[-–—]\s*(?=\d)/g,'$1–');
 }
+// The raster supplies only grid geometry. Cell contents come from PDF text or OCR.
+function labPageGrids(width,height,isInk){
+  const groups=[],pixelTolerance=Math.max(3,Math.round(width*.008));
+  for(let y=0;y<height;y++){
+    let start=0,length=0,left=0;
+    for(let x=0;x<=width;x++){
+      if(x<width&&isInk(y*width+x))continue;
+      if(x-start>length&&x-start>=width*.46){left=start;length=x-start;}
+      start=x+1;
+    }
+    if(!length)continue;
+    const right=left+length;
+    let group=groups.find(g=>Math.abs(left-g.left)<pixelTolerance&&Math.abs(right-g.right)<pixelTolerance);
+    if(!group){group={left,right,ys:[]};groups.push(group);}
+    if((group.last??-3)<y-2)group.ys.push(y);
+    group.last=y;
+  }
+  return groups.flatMap(({left,right,ys})=>{
+    if(ys.length<4)return [];
+    const top=ys[0],bottom=ys.at(-1),interior=[];
+    let last=left;
+    for(let x=left+pixelTolerance;x<right-pixelTolerance;x++){
+      let count=0;
+      for(let y=top;y<bottom;y++)if(isInk(y*width+x))count++;
+      if(count<(bottom-top)*.70)continue;
+      if(last<x-2)interior.push(x);
+      last=x;
+    }
+    return interior.length>=2?[{xs:[left,...interior,right].map(x=>x/width),ys:ys.map(y=>y/height)}]:[];
+  });
+}
+function labPageGridsFromMask(width,height,mask){
+  return labPageGrids(width,height,at=>mask.charCodeAt(at)===49);
+}
+function labGridLines(matrix,uncertain=[]){
+  const clean=text=>String(text||'').replace(/\s+/g,' ').trim();
+  const resultHeading=/^(?:резу|resu)/iu;
+  const rangeHeading=value=>labRangeLabel.test(clean(value))||/^[нh][оo][рp][мm][аa](?=\s|:|$)/iu.test(clean(value));
+  const headerIndex=matrix.slice(0,4).findIndex(row=>row.some(cell=>/^(?:показател|исследовани|analyte|test\b)/iu.test(clean(cell)))&&
+    row.some(cell=>resultHeading.test(clean(cell)))&&row.some(rangeHeading));
+  if(headerIndex<0)return null;
+  const head=matrix[headerIndex].map(clean);
+  const nameIndex=head.findIndex(cell=>/^(?:показател|исследовани|analyte|test\b)/iu.test(cell));
+  const unitIndex=head.findIndex(cell=>/^(?:единиц|ед\.|units?\b)/iu.test(cell));
+  const rangeIndex=head.findIndex(rangeHeading);
+  let resultIndex=head.findIndex(cell=>resultHeading.test(cell)),firstRow=headerIndex+1;
+  const datesIn=row=>row.flatMap((cell,index)=>{
+    const match=clean(cell).match(/(?:^|\s)(\d{2})[./](\d{2})[./](\d{4})$/);
+    if(!match||index<=nameIndex||index===unitIndex||index>=rangeIndex)return [];
+    const date=[match[3],match[2],match[1]].join('-');
+    return Number.isFinite(Date.parse(date))&&new Date(date).toISOString().startsWith(date)?[{date,index}]:[];
+  });
+  const datesInNext=datesIn(matrix[firstRow]||[]);
+  const dates=[...datesIn(head),...datesInNext].sort((a,b)=>b.date.localeCompare(a.date));
+  if(datesInNext.length)firstRow++;
+  if(dates.length)resultIndex=dates[0].index;
+  const rows=matrix.slice(firstRow).flatMap((row,index)=>{
+    let name=clean(row[nameIndex]);
+    const value=clean(row[resultIndex]).replace(/^[↑↓*\s]+|[↑↓*\s]+$/g,'');
+    if(!name||!value||name.length>100||value.length>100||!/^\p{L}/u.test(name))return [];
+    if(!/^[<>≤≥]?\s*[-+]?\d+(?:[.,]\d+)?$|^(?:\?|[\p{L}][\p{L}\d ,.()\-+/]*|\d+\s*[-–—]\s*\d+\s+в\s+п.*)$/iu.test(value))return [];
+    let unit=clean(row[unitIndex]);
+    const suffix=name.match(/^(.+?)[,;]\s*((?:[×хx]?\s*10[\d^⁰¹²³⁴⁵⁶⁷⁸⁹]*\s*)?[\p{L}\dµμ.]+\s*\/\s*[\p{L}.\d]+|%|фл|пг|сек|fL|pg)$/iu);
+    if(!unit&&suffix){name=suffix[1].trim();unit=suffix[2];}
+    const printedRange=clean(row[rangeIndex]);
+    const range=printedRange&&uncertain[firstRow+index]?.[rangeIndex]?printedRange+' (?)':printedRange;
+    return [[name,value,unit,range].join('\t')];
+  });
+  if(!rows.length)return null;
+  return (dates.length?['Дата по бланку: '+dates[0].date]:[]).concat(rows);
+}
+function labPositionedGrid(cells,{xs,ys},secondReading=[]){
+  function locate(cuts,value){
+    const end=cuts.findIndex(cut=>cut>value);
+    return end>0?end-1:-1;
+  }
+  function place(words){
+    const matrix=ys.slice(1).map(()=>xs.slice(1).map(()=>[]));
+    for(const word of words){
+      const row=locate(ys,word.y),column=locate(xs,word.x);
+      if(row>=0&&column>=0)matrix[row][column].push(word);
+    }
+    return matrix;
+  }
+  const cellText=cell=>cell.sort((a,b)=>Math.abs(a.y-b.y)<.004?a.x-b.x:a.y-b.y).map(item=>item.text).join(' ');
+  const compact=text=>text.toLowerCase().replace(/[–—]/g,'-').replace(/\s+/g,'');
+  const matrix=place(cells),crossCheck=secondReading.length?place(secondReading):null;
+  const text=matrix.map(row=>row.map(cellText));
+  const uncertain=matrix.map((row,y)=>row.map((cell,x)=>{
+    if(!cell.some(item=>Number.isFinite(item.confidence)&&item.confidence<.65))return false;
+    return !crossCheck||compact(text[y][x])!==compact(cellText(crossCheck[y][x]));
+  }));
+  return labGridLines(text,uncertain);
+}
+const labUncertainStart='Таблица требует сверки референсов по оригиналу.';
+const labUncertainEnd='Конец таблицы для сверки.';
+function markUncertainLabGrid(text){return [labUncertainStart,text,labUncertainEnd].join('\n');}
+
 function labWideRow(line,next){
+  const laidOut=line.split('\t').map(cell=>cell.trim());
+  if(laidOut.length===4&&laidOut[0]&&laidOut[1]&&(!laidOut[2]||!/^[-+]?\d+(?:[.,]\d+)?$/.test(laidOut[2]))){
+    const [name,value,unit,range]=laidOut;
+    if(/^\p{L}/u.test(name)&&!/^(?:показател|исследование|analyte|test\b)/iu.test(name))
+      return {row:{name,value,unit,range:labPrintRange(range)},consumed:false,bounded:true};
+  }
   const cells=line.split(/\t+| {2,}/).map(cell=>cell.trim().replace(/^[|│]+|[|│]+$/g,'').trim()).filter(Boolean);
   if(cells.length<3||!/^\p{L}/u.test(cells[0]))return null;
   let [name,value,unit,...rangeCells]=cells;
@@ -446,25 +550,29 @@ function labSpecimenSection(line){
   return null;
 }
 function parseLabText(raw,filename){
-  const lines=String(raw||'').split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
+  const lines=String(raw||'').split(/\r?\n/).map(s=>s.includes('\t')?s.replace(/^ +| +$/g,''):s.trim()).filter(s=>s.trim());
   const name=lines.find(s=>/^(?:общий |клинический |биохимический )?(?:анализ|гемограмм|биохими|исследование)|^(?:мазок\s+на\s|ha?ematology|ha?emogram|clinical chemistry|urinalysis|complete blood count)/i.test(s))||filename.replace(/\.[^.]+$/,'');
   const laboratory=lines.find(s=>/^лаборатори[яи](?:\s|:)|\b(?:laboratory|laboratories|lab)\s*$/i.test(s))||'';
   const rows=[];
-  let section={mappings:new Map(),sample:''},previous='',lastResult;
+  let section={mappings:new Map(),sample:''},previous='',lastResult,uncertainGrid=false;
   for(let i=0;i<lines.length;i++){
     const line=lines[i];
     const normalized=line.replace(/\s+/g,' ');
+    if(normalized===labUncertainStart||normalized===labUncertainEnd){
+      uncertainGrid=normalized===labUncertainStart;previous='';lastResult=null;continue;
+    }
     if(normalized===laboratory) section={mappings:new Map(),sample:''};
     const sample=labSpecimenSection(normalized);
     if(sample){section=sample;previous='';lastResult=null;continue}
     if(labRangeLabel.test(normalized)&&lastResult){
-      if(!lastResult.range)lastResult.range=labPrintRange(normalized);
+      if(!lastResult.range)lastResult.range=uncertainGrid?'?':labPrintRange(normalized);
       lastResult=null;previous='';continue;
     }
     const wide=labWideRow(line,lines[i+1]||'');
     if(wide?.consumed)i++;
     const row=wide?.row||labResultLine(normalized,previous);
     if(row){
+      if(uncertainGrid)row.range='?';
       // Vision may read both letters in "Hb" as Cyrillic. Resolve the glyphs
       // only when the same section explicitly spells Hb and the unit agrees.
       if(/^[HН][Ььb]$/u.test(row.name)&&section.mappings.get('Гемоглобин')==='Цельная кровь'&&
@@ -474,13 +582,15 @@ function parseLabText(raw,filename){
       row.specimen=labelled&&fromName&&labelled!==fromName?'':labelled||labSpecimenFor(row,name);
       rows.push(row);
     }
-    lastResult=row;
-    previous=normalized;
+    lastResult=wide?.bounded?null:row;
+    previous=row?'':normalized;
   }
   const haematology=/общий анализ крови|гемограмм|ha?ematology|complete blood count/i.test(name);
   const chemistry=/биохими|chemistry/i.test(name);
   const category=haematology===chemistry?'Другое':haematology?'Гематология':'Биохимия';
-  return {name,date:labSampleDate(String(raw||'')),laboratory,category,rows};
+  const documentDates=[...new Set(lines.flatMap(line=>line.match(/^Дата по бланку: (\d{4}-\d{2}-\d{2})$/)?.slice(1)||[]))];
+  return {name,date:labSampleDate(String(raw||'')),laboratory,category,rows,
+    ...(documentDates.length===1?{documentDate:documentDates[0]}:{})};
 }
 
 const examMethods=['УЗИ','Рентгенография','Флюорография','КТ','МРТ','ЭКГ','Эндоскопия','Другое'];

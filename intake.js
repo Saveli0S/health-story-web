@@ -250,7 +250,7 @@ async function readIntakeFile(row,blob,job){
         const status=document.querySelector('[data-file-status="'+row.id+'"]');
         if(status)status.textContent=msg;
       }
-    },issues);
+    },issues,{pdfRows:row.category==='Лаборатория'});
     row.issues=issues;
     row.visitImportRevision=visitImportRevision;
     row.proposed=row.category==='Рекомендации'?[]:proposedMedicines(row.raw,issues);

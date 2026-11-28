@@ -75,7 +75,14 @@ async function readDraftGroup(docs,patient,report){
     try{
       const blob=await fileBlob(patient+'/'+d.id);if(!blob)throw Error();
       const file=new File([blob],d.name,{type:d.type});
-      raw=await recognizeDocument(file,isPdf(file),msg=>report((i+1)+' / '+docs.length+' · '+d.name+' · '+msg),issues);
+      const progress=msg=>report((i+1)+' / '+docs.length+' · '+d.name+' · '+msg);
+      const knownLab=d.kind==='Лаборатория'||suggestImportKind(d.name,'')==='Лаборатория';
+      raw=await recognizeDocument(file,isPdf(file),progress,issues,{pdfRows:knownLab});
+      if(!knownLab&&suggestImportKind(d.name,raw)==='Лаборатория'){
+        const labIssues=[];
+        const labText=await recognizeDocument(file,isPdf(file),progress,labIssues,{pdfRows:true});
+        if(labText){raw=labText;issues.splice(0,issues.length,...labIssues);}
+      }
     }catch{/* An unreadable original stays available for manual verification. */}
     Object.assign(d,{raw,issues,readError:raw?'':'Не удалось разобрать текст.',header:parseVisitHeader(raw),proposed:proposedMedicines(raw,issues),
       kind:suggestImportKind(d.name,raw),state:'read',visitImportRevision});
