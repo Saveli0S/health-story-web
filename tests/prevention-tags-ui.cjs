@@ -50,11 +50,13 @@ async function exercise(mobile){
     await open('?section=consults&new=consultation');
     await dialog.locator('.prompt-picker summary').click();
     await dialog.getByRole('button',{name:'Оценка факторов риска',exact:true}).click();await field('question').fill('Какие сведения относятся к риску диабета в ближайшие годы?');
+    await dialog.getByRole('button',{name:'Выбрать данные',exact:true}).click();
     await field('sourceTag').selectOption({label:'Семейный контроль'});const lab=dialog.locator('.picker-source:visible input[value^="lab:"]');assert.equal(await lab.count(),1);await lab.check();
     await field('sourceTag').selectOption('therapist');await dialog.locator('.picker-source:visible [value="visit:a2"]').check();
     await field('sourceTag').selectOption('fluoro');await dialog.locator('.picker-source:visible').filter({has:page.locator('strong').filter({hasText:/^Флюорография$/})}).locator('input').check();
-    assert.equal(await dialog.locator('[data-unselect]').count(),3);await dialog.locator('#consult-source-search').fill('нет совпадений');
-    assert.match(await dialog.locator('#picker-status').textContent(),/Совпадений нет/);
+    assert.match(await dialog.locator('#picker-status').textContent(),/Выбрано: 3/);await dialog.locator('#consult-source-search').fill('нет совпадений');
+    assert.match(await dialog.locator('#picker-status').textContent(),/Найдено: 0 · Выбрано: 3/);
+    await dialog.getByRole('button',{name:'Готово',exact:true}).click();
     assert.equal(await dialog.locator('[data-unselect]').count(),3);
     await dialog.locator('[data-unselect="visit:a2"]').click();await submit();
     const prompt=await field('prompt').inputValue();assert.match(prompt,/валидированной/);assert.match(prompt,/контрольная панель/);assert.match(prompt,/Флюорография/);

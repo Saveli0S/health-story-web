@@ -110,7 +110,6 @@ function appExtrasChange(el){
     if(el.name==='category')for(const select of el.form.querySelectorAll('[data-file-index]'))select.value=el.value;
     uploadOptions(el.form);
   }
-  if(el.closest('#consult-form')&&['sourceTag','source'].includes(el.name))filterConsultSources(el.form);
   if(['direct-auto','chatgpt-auto'].includes(el.id)&&mayChangeConsent()){
     const profile=current(),key=el.id==='chatgpt-auto'?'chatGPTAuto':'directAuto',before=profile[key];
     profile[key]=el.checked;

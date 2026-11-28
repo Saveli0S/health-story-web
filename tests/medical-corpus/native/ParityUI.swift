@@ -38,7 +38,7 @@ final class ParityUI: XCTestCase {
         XCTAssertTrue(app.navigationBars["Сводка к приёму"].waitForExistence(timeout: 6))
         tap(app.buttons["Обсудить с ИИ"])
         XCTAssertTrue(app.navigationBars["Новая консультация"].waitForExistence(timeout: 6))
-        XCTAssertTrue(app.staticTexts["Данные профиля · выбрано 1"].exists, app.debugDescription)
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format:"label CONTAINS 'Выбрать данные' AND label CONTAINS 'Выбрано: 1'")).firstMatch.exists, app.debugDescription)
     }
 
     func testLinkedLabAndOriginalFieldsSwitch() {

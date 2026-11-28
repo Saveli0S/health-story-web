@@ -61,11 +61,12 @@ function consultTemplatePicker(templates,selected){
 }
 function newConsult(initial){
   if(readOnly)return;
+  const route=routes.at(-1);
   const demo=initial==='risk-demo'&&person.id==='anna';
   const prior=initial.startsWith('again:')?current().consultations.find(r=>r.id===initial.slice(6)):null;
   const indicators=indicatorGroups(),seed=new Set();
   for(const source of prior?(prior.sources||[]):initial&&!demo?[initial]:[]){
-    if(!source.startsWith('indicator:')){seed.add(source);continue}
+    if(!source.startsWith('indicator:')){seed.add(consultationSelectionKey(source));continue}
     const id=source.slice(10),exact=indicators.find(g=>g.key===id);
     const priorMatches=indicators.filter(g=>g.points.some(p=>indicatorKey(p.raw.name,p.raw.unit)===id||norm(p.raw.name)+'|'+norm(p.raw.unit)===id));
     const match=exact||(priorMatches.length===1?priorMatches[0]:null);
@@ -73,18 +74,22 @@ function newConsult(initial){
   }
   const templates=promptLibrary();
   if(prior?.template?.id&&!templates.some(t=>t.id===prior.template.id))templates.push(prior.template);
-  const sources=consultSourcePicker(consultSourceGroups(),seed);
-  const prompt=consultTemplatePicker(templates,demo?'risk-factors':prior?.template?.id);
+  route.consultation??={selected:seed,template:demo?'risk-factors':prior?.template?.id,
+    question:demo?'Оцени риск диабета 2-го типа за ближайшие 10 лет. Каких данных не хватает?':prior?.question||''};
+  const draft=route.consultation,sources=consultSources(),prompt=consultTemplatePicker(templates,draft.template);
   openPanel(person.name,'Новая ИИ-консультация',`<form id="consult-form" class="edit-form">${prompt}
-    <details id="template-details"><summary>Инструкция для ИИ</summary><p id="template-preview" class="hint"></p></details><label>Что нужно разобрать?<textarea name="question" maxlength="15000" placeholder="Например, что изменилось между двумя анализами?">${esc(demo?'Оцени риск диабета 2-го типа за ближайшие 10 лет. Каких данных не хватает?':prior?.question||'')}</textarea></label>
-    ${demo?'<p class="fact-note">Выберите тег «Терапевт» и визит «Плановый осмотр» от 30 октября. Затем смените тег на «Анализ крови» и добавьте «Биохимия крови» от 28 октября.</p>':''}${sources}
+    <details id="template-details"><summary>Инструкция для ИИ</summary><p id="template-preview" class="hint"></p></details><label>Что нужно разобрать?<textarea name="question" maxlength="15000" placeholder="Например, что изменилось между двумя анализами?">${esc(draft.question)}</textarea></label>
+    <section class="consult-source-summary"><h3>Данные для запроса</h3><p id="consult-source-count" class="hint" role="status"></p>
+      <div class="selected-sources" id="selected-sources"></div>${act('consultSources','Выбрать данные','','button secondary','clip')}</section>
     <button class="button primary">Проверить запрос</button></form>`);
-  const form=document.querySelector('#consult-form');form.templateOptions=templates;updateConsultTemplate(form);filterConsultSources(form);
+  const form=document.querySelector('#consult-form');form.templateOptions=templates;form.consultation=draft;
+  form.elements.question.oninput=()=>{draft.question=form.elements.question.value};
+  updateConsultTemplate(form);consultSelectionSummary(form,draft.selected,sources);
   const picker=form.querySelector('.prompt-picker'),toggle=picker.querySelector('summary');
   function closePicker(){picker.open=false;toggle.focus()}
   picker.onclick=event=>{
     const option=event.target.closest('[data-prompt-option]');if(!option)return;
-    form.elements.template.value=option.dataset.promptOption;
+    form.elements.template.value=draft.template=option.dataset.promptOption;
     toggle.querySelector('#prompt-picker-value').textContent=option.textContent;
     for(const button of picker.querySelectorAll('[data-prompt-option]'))button.setAttribute('aria-pressed',button===option);
     updateConsultTemplate(form);closePicker();
@@ -95,8 +100,9 @@ function newConsult(initial){
   };
   form.querySelector('#selected-sources').onclick=e=>{
     const remove=e.target.closest('[data-unselect]');if(!remove)return;
-    const input=[...form.querySelectorAll('[name=source]')].find(el=>el.value===remove.dataset.unselect);
-    if(input){input.checked=false;filterConsultSources(form)}
+    draft.selected.delete(remove.dataset.unselect);
+    consultSelectionSummary(form,draft.selected,sources);
+    form.querySelector('[data-action=consultSources]').focus();
   };
 }
 function updateConsultTemplate(f){
@@ -136,23 +142,30 @@ function consultContext(selected){
       addRef('prevent',p.id,p.title);
     }
     if(type==='exam')examIds.add(id);
-    if(type==='document')documentIds.add(id);
+    if(type==='document'||type==='file')documentIds.add(id);
     if(type==='visit'&&visitById(id))visitIds.add(id);
     if(type==='lab'&&labs().some(l=>l.id===id))labIds.add(id);
   }
   for(const id of [...visitIds].sort((a,b)=>visitById(a)[1].localeCompare(visitById(b)[1]))){
     const v=visitById(id);addRef('visit',id,v[2]);
-    (data.визиты??=[]).push({дата:v[1],эпизод:v[4],специальность:person.doctors[v[3]]?.[1]||'',запись:v[5],
+    (data.визиты??=[]).push({дата:v[1],название:v[2],эпизод:v[4],специальность:person.doctors[v[3]]?.[1]||'',запись:v[5],
       назначения:(courseAt(id)?.meds||[]).map(m=>[m.name,m.strength,m.form,m.instructions].filter(Boolean).join(' · ')),
       рекомендацииВрача:confirmedRecommendations(id).map(r=>r.text),сведенияИзНазначений:intakeFiles(id).filter(f=>f.checked&&f.context).map(f=>f.context),решения:current().changes.filter(c=>c.visit===id).map(decisionText),
       пометки:current().notes.filter(n=>n.visit===id).map(n=>n.text)});
   }
+  for(const id of documentIds){
+    const f=consultationFiles().find(f=>f.id===id);
+    if(!f)continue;
+    const text=consultationFileText(f),exams=consultationFileExams(id);
+    if(f.clinicalText&&f.category==='Заключения')
+      (data.заключения??=[]).push({датаЗаписи:f.date,текст:f.clinicalText});
+    else (data.вложения??=[]).push({вид:f.category,датаЗаписи:f.date,
+      ...(text.length?{сверенныйТекст:text}:!exams.length?{примечание:'Сверенный текст недоступен'}:{})});
+    for(const e of exams)examIds.add(e.id);
+    addRef('file',id,f.name);
+  }
   for(const e of current().exams.filter(e=>examIds.has(e.id)||visitIds.has(e.visit))){
     (data.обследования??=[]).push(examClinicalData(e));addRef('exam',e.id,examTitle(e));
-  }
-  for(const id of documentIds){
-    const f=current().files.find(f=>f.id===id&&f.category==='Заключения'&&f.clinicalText);
-    if(f){(data.заключения??=[]).push({датаЗаписи:f.date,текст:f.clinicalText});addRef('file',id,f.name)}
   }
   const indicators=new Set(selected.filter(key=>key.startsWith('indicator:')).map(key=>key.slice(10)));
   for(const lab of labs()){
@@ -177,7 +190,8 @@ function prepareConsult(f){
   const chosen=f.templateOptions.find(t=>t.id===f.elements.template.value);
   const custom=cleanClinicalText(f.elements.question.value.trim()),question=custom||chosen?.name;if(!question)return;
   const template=chosen?{id:chosen.id,name:chosen.name,text:chosen.text,version:chosen.version}:{id:'',name:'Свой запрос',text:'',version:1};
-  const sources=new FormData(f).getAll('source'),{data,refs}=consultContext(sources);
+  const sources=consultSources().filter(s=>f.consultation.selected.has(s.key)).map(s=>s.key);
+  const {data,refs}=consultContext(sources);
   const prompt=[cleanClinicalText(template.text),custom,Object.keys(data).length?JSON.stringify(data,null,2):''].filter(Boolean).join('\n\n');
   const row={id:uid(),time:new Date().toISOString(),question,template,refs,sources,prompt,answer:'',provider:''};
   current().consultations.push(row);if(!saveState()){current().consultations.pop();return}
@@ -188,7 +202,9 @@ function consultRecord(id){
   const template=r.template||{name:'Свой запрос',version:1,text:''};
   const info='<p class="detail-meta">'+esc(stamp(r.time))+' · '+esc(template.name)+' · версия '+esc(template.version)+'</p><h3>'+esc(r.question)+'</h3>';
   const sent=r.sentAt?'<p class="hint">Передан '+esc(stamp(r.sentAt))+'</p>':'';
-  const refs=(transferHistory(r)||sent)+'<div class="consult-refs">'+(r.refs||[]).map(s=>act(s.kind,s.label,s.id,'chip-link','folder')).join('')+'</div>';
+  const refsList=r.refs||[];
+  const links='<div class="consult-refs">'+refsList.map(s=>act(s.kind,s.label,s.id,'chip-link','folder')).join('')+'</div>';
+  const refs=(transferHistory(r)||sent)+(refsList.length>4?'<details><summary>Источники запроса · '+refsList.length+'</summary>'+links+'</details>':links);
   if(r.answer||readOnly){
     openPanel(person.name,'История консультации',info+refs+(r.answer?'<section class="panel-section"><h3>Ответ · '+esc(r.provider)+'</h3><div class="manual-answer">'+esc(r.answer)+'</div></section>':'<p>Ответ пока не добавлен.</p>')+
       '<details><summary>Запрос и версия промпта</summary><pre>'+esc(r.prompt)+'</pre><p>'+esc(template.text)+'</p></details>'+(r.answer?conversationHistory(r):'')+(readOnly?'':act('consult','Повторить с актуальными данными','again:'+id,'button secondary'))+deletionButton('consultations',id,'Удалить консультацию'));return;

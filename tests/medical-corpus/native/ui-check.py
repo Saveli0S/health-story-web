@@ -190,6 +190,10 @@ else:
     profile["examDrafts"]=[dict(id="exam-qa",exam="",fields=dict(method="УЗИ",region="Учебная область",date="2026-01-08",visit="v",conclusion="ЗАКЛЮЧЕНИЕ ОБСЛЕДОВАНИЯ"),parameters=[dict(id="exam-param",name="Размер",value="15",unit="мм")],sources=[dict(id="pending-exam",name="Учебный протокол.txt",type="text/plain",protocol=True,existing=False)],needsReview=True,reviewed=False)]
     profile["files"].append(dict(id="pending-exam",examDraft="exam-qa",name="Учебный протокол.txt",type="text/plain",category="Черновики обследований",date="2026-01-08",visit=""))
     profile["consultations"]=[dict(id="pending-old",question="Старый черновик",time="2026-01-01",prompt="Контакт example@example.org",answer="",provider=""),dict(id="sent-old",question="История передачи",time="2026-02-01",prompt="Уже переданный текст · OLD-QA-MARK",sentAt="2026-02-01",answer="Тестовый ответ",provider="QA")]
+    if args.case=="consultation":
+        profile["files"][0]["lab"]["rows"].append(dict(name="HDL",value="1,2",unit="ммоль/л"))
+        profile["files"].append(dict(id="consult-attachment",name="QA signed note.pdf",category="Заключения",date="2026-01-09",
+            clinicalText="СВЕРЕННЫЙ ТЕКСТ ВЛОЖЕНИЯ. Контакт example@example.org.",raw="НЕСВЕРЕННЫЙ ИСХОДНИК"))
     if args.case=="chatgpt":
         profile["consultations"].append(dict(id="chatgpt-qa",question="QA ChatGPT",time="2026-02-02",prompt="First fixture question",answer="",provider=""))
     if args.case=="api-keys":

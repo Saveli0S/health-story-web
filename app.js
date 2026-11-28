@@ -206,12 +206,13 @@ function addNote(id){
 }
 const pages={manageRecords,removeRecord,resumeExam:id=>editExam(null,'',id),exam:showExam,newExam:visit=>editExam(null,visit),editExam:id=>editExam(id),editVisitClinic:visitClinicEditor,editVisit:visitEditor,editEpisode:showNewEpisode,drive:drivePanel,deviceUpdate:updateDevicePanel,joinDevice:joinDevicePanel,grantDevice:grantDevicePanel,revokeDevice:revokeDevicePanel,newFamily:()=>familyForm(true),newMember:()=>familyForm(false),recommendVisit:recommendationEditor,readDraft:id=>openImportDraft(id,'local'),manualDraft:id=>openImportDraft(id,'manual'),prevent:preventCard,editPrevent:preventionForm,completePrevent,tagLibrary,tagDefinition,removeTag:tagRemoval,recordTags:tagEditor,family:showFamily,medical:showMedical,visit:showVisit,doctor:showDoctor,episode:episodeCard,field:showField,removeField:showDelete,
   search:showSearch,lab:labCard,trend:indicatorView,file:showFile,upload:selectUpload,period:showPeriod,editMedicine:showMedicineEdit,finish:showFinish,consent:showConsent,visitLinksEditor,linkedVisitMedicine,visitPrescriptions,
-  review:showReview,manual:showManual,directTreatment:directTreatmentForm,therapy:therapyEditor,brief:visitBrief,measure:measureForm,repeatMeasure:id=>measureForm(id,true),measureChart,measurePoint,consult:newConsult,consultRecord,
+  review:showReview,manual:showManual,directTreatment:directTreatmentForm,therapy:therapyEditor,brief:visitBrief,measure:measureForm,repeatMeasure:id=>measureForm(id,true),measureChart,measurePoint,consult:newConsult,consultSources:openConsultSources,consultRecord,
   providers,prompts:promptManager,template:templateForm,resetTemplate:id=>changeTemplate(id,true,false),deleteTemplate:id=>changeTemplate(id,false,false),
   devices:familyDevices,archive:archivePanel,exportBackup:exportForm,importBackup:importForm,linkDocument,verifyLab,resumeVisit,analogs:showAnalogs,addNote,newEpisode:showNewEpisode,newVisit:showNewVisit,photoVisit:showPhotoVisit,intake:showIntake,verifyFile:showVerification};
 const restricted=new Set(['manageRecords','removeRecord','resumeExam','newExam','editExam','applyVisitTranscript','refreshRxDraft','editVisitClinic','editVisit','visitLinksEditor','visitPrescriptions','editEpisode','recommendVisit','readDraft','manualDraft','queueTreatment','editPrevent','completePrevent','tagDefinition','removeTag','recordTags','confirmTagRemoval','resumeVisit','directTreatment','therapy','verifyLab','linkDocument','measure','consult','providers','prompts','template','resetTemplate','deleteTemplate','exportBackup','importBackup','field','removeField','confirmDelete','finish','period','editMedicine','upload','analyze','consent','run','addNote','manual','copyPrompt','newEpisode','newVisit','photoVisit','visitMode','sampleVisit','intake','verifyFile','sampleRx','retryRead','appendMed','dropMed','deferVerify','intakeAnalyze']);
 function displayRoute(){clearFileURL();const r=routes.at(-1);pages[r.name](r.id)}
 restricted.add('repeatMeasure');
+restricted.add('consultSources');
 function actionTarget(control,root=control?.closest('main,header')){
   if(!root?.contains(control)||!control.hasAttribute('data-action'))return ()=>control?.isConnected?control:null;
   const {action,id}=control.dataset;
@@ -325,7 +326,6 @@ document.addEventListener('click',e=>{
 });
 document.addEventListener('input',e=>{
   if(!readOnly&&e.target.form?.id==='visit-form'&&e.target.name!=='doctorSearch')keepVisitFields(e.target.form,routes.at(-1)?.photo);
-  if(e.target.id==='consult-source-search')filterConsultSources(e.target.form);
   if(e.target.id==='global-search')filterSearch();
   if(e.target.id==='section-filter'){sectionQuery=e.target.value;document.querySelector('#listing').innerHTML=recordsListing()}
 });

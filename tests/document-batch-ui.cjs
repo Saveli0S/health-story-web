@@ -30,11 +30,34 @@ const text=(name,body)=>file(name,'text/plain',Buffer.from(body));
  let stage='Пример оценки риска';
  try{
    await go('?new=consultation&example=risk');
+   await page.evaluate(()=>{
+     current().files.push({id:'consult-attachment',name:'Частный исходник QA.pdf',category:'Заключения',date:'2026-10-22',
+       clinicalText:'Учебное заключение QA. Контакт example@example.org.',raw:'НЕСВЕРЕННАЯ СТРОКА QA'});
+     current().files.push({id:'consult-panel',name:'Второй бланк QA.pdf',category:'Лаборатория',date:'2026-10-23',
+       lab:{name:'Биохимия контроль QA',date:'2026-10-23',category:'Биохимия',rows:[{name:'Учебный показатель панели',value:'12',unit:'ед/л'}]}});
+     if(!saveState())throw Error('Fixture storage is unavailable');
+   });
+   await go('?new=consultation&example=risk');
    assert.equal(await field('template').inputValue(),'risk-factors');
-   await field('sourceTag').selectOption('therapist');await dialog.locator('[value="visit:a2"]').check();
-   await field('sourceTag').selectOption('blood');await dialog.locator('[value="lab:chem"]').check();
+   assert.equal(await dialog.locator('[name=source]').count(),0);
+   await submit('Выбрать данные');await field('sourceTag').selectOption('therapist');await dialog.locator('[value="visit:a2"]').check();
+   await field('sourceTag').selectOption('');await field('sourceKind').selectOption('lab');
+   await field('query').fill('биохимия');
+   await dialog.getByRole('button',{name:/Добавить все найденные бланки/}).click();
+   for(const id of ['lab:chem','lab:consult-panel'])assert.equal(await dialog.locator('[value="'+id+'"]').isChecked(),true);
+   await field('sourceKind').selectOption('file');await field('query').fill('Частный исходник');
+   await dialog.locator('[value="file:consult-attachment"]').check();
+   await dialog.getByRole('button',{name:'Показать только выбранные'}).click();
+   assert.equal(await dialog.locator('[name=source]:checked').count(),4);
+   const footer=await dialog.locator('.consult-source-footer').boundingBox(),picker=await dialog.boundingBox();
+   assert(footer&&picker&&footer.y+footer.height<=picker.y+picker.height,'Кнопка «Готово» должна быть видна над краем экрана');
+   await submit('Готово');
+   assert.equal(await field('template').inputValue(),'risk-factors');
+   assert.match(await dialog.locator('#consult-source-count').textContent(),/Выбрано: 4/);
    await submit('Проверить запрос');const prompt=await field('prompt').inputValue();
-   assert.match(prompt,/диабета/);assert.match(prompt,/4.8/);assert.match(prompt,/Терапевт/);assert.doesNotMatch(prompt,/Гемоглобин|Белова|Волкова/);
+   assert.match(prompt,/диабета/);assert.match(prompt,/4.8/);assert.match(prompt,/Терапевт/);
+   assert.match(prompt,/Учебный показатель панели/);assert.match(prompt,/Учебное заключение QA/);
+   assert.doesNotMatch(prompt,/Гемоглобин|Белова|Волкова|example@example.org|Частный исходник|НЕСВЕРЕННАЯ СТРОКА/);
    await go('?section=labs&view=prevention');
    for(const [tag,title] of [['Прививка','Прививка от гриппа'],['Флюорография','Флюорография органов грудной клетки'],['Анализ крови','Общий анализ крови']]){
      await page.locator('#section-filter').fill('#'+tag);assert.equal(await page.locator('#listing [data-action=prevent]').count(),1);

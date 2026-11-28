@@ -7,6 +7,7 @@ struct ConsultationSource: Identifiable {
     let clinical: [String]
     var tags: [String] = []
     var children: [String] = []
+    var keywords = ""
     var reference: JournalObject { ["kind":kind,"id":recordID,"label":label] }
 }
 
@@ -15,7 +16,8 @@ struct ConsultationDraft {
 
     static func sources(_ profile: JournalObject, tags: [JournalObject]) -> [ConsultationSource] {
         var list = [ConsultationSource]()
-        let doctors = entries(profile,"addedDoctors"), files = entries(profile,"files")
+        let doctors = entries(profile,"addedDoctors"), files = entries(profile,"files").filter{$0["examDraft"] == nil}
+        let exams=entries(profile,"exams")
         let recordTags=RecordTags(profile:profile,library:tags)
         func tagged(_ source:ConsultationSource) -> ConsultationSource {
             var s=source
@@ -34,7 +36,7 @@ struct ConsultationDraft {
         }
         if !profileData.isEmpty {list.append(.init(id:"profile",kind:"medical",recordID:"",label:"Медкарта",details:"Возраст, рост, вес, аллергии и хронические заболевания",clinical:profileData))}
         let visits=(profile["addedVisits"] as? [[Any]] ?? []).filter{$0.count>=8}
-        for exam in entries(profile,"exams") {
+        for exam in exams {
             let id=caption(exam,"id")
             let fields=["date","method","region","description","conclusion"].map{caption(exam,$0)}.filter{!$0.isEmpty}
             let parameters=entries(exam,"parameters").map{r in ["name","value","unit"].map{caption(r,$0)}.filter{!$0.isEmpty}.joined(separator:" ")}
@@ -45,7 +47,7 @@ struct ConsultationDraft {
             let date=v[1] as? String ?? "", title=v[2] as? String ?? ""
             let info=doctors.first{caption($0,"id")==v[3] as? String}?["values"] as? [String] ?? []
             let specialty=info.count>1 ? info[1] : ""
-            var text=[date,v[4] as? String ?? "",specialty,v[5] as? String ?? ""]
+            var text=[date,title,v[4] as? String ?? "",specialty,v[5] as? String ?? ""]
             let meds=v.count>8 ? (v[8] as? [JournalObject] ?? []) : []
             text += meds.map{ row in ["name","form","strength","instructions"].map{caption(row,$0)}.filter{!$0.isEmpty}.joined(separator:" · ")}
             text += entries(profile,"recommendations").filter{caption($0,"visit")==id}.map{caption($0,"text")}
@@ -53,20 +55,40 @@ struct ConsultationDraft {
             text += files.filter{ caption($0,"visit")==id && $0["intake"] as? Bool==true && $0["checked"] as? Bool==true }.flatMap { f in
                 [caption(f,"context")] + entries(f,"meds").map{m in ["name","form","strength","instructions"].map{caption(m,$0)}.filter{!$0.isEmpty}.joined(separator:" · ")}
             }
-            var source=tagged(ConsultationSource(id:"visit:"+id,kind:"visit",recordID:id,label:title,details:date+" · "+specialty,clinical:["Визит"]+text.filter{!$0.trim.isEmpty}))
-            source.children=entries(profile,"exams").filter{caption($0,"visit")==id}.map{"exam:"+caption($0,"id")}
+            let clinic=v.count>9 ? v[9] as? String ?? "":""
+            let details=([date]+Array(info.prefix(2).reversed())+[clinic.isEmpty ? info.dropFirst(2).first ?? "":clinic])
+                .filter{!$0.isEmpty}.joined(separator:" · ")
+            var source=tagged(ConsultationSource(id:"visit:"+id,kind:"visit",recordID:id,label:title,details:details,clinical:["Визит"]+text.filter{!$0.trim.isEmpty}))
+            source.keywords=v[4] as? String ?? ""
+            source.children=exams.filter{caption($0,"visit")==id}.map{"exam:"+caption($0,"id")}
             list.append(source)
         }
         for f in files {
             let id=caption(f,"id")
             if let lab=f["lab"] as? JournalObject {
-                var name=caption(lab,"name")
-                if name==caption(f,"name") || name==URL(fileURLWithPath:caption(f,"name")).deletingPathExtension().lastPathComponent {name="Лабораторное исследование"}
                 let rows=entries(lab,"rows")
+                let name=caption(lab,"name"),filename=caption(f,"name")
+                let reportTitle=name.isEmpty ? "Лабораторное исследование":name
+                let clinicalTitle=reportTitle==filename || reportTitle==URL(fileURLWithPath:filename).deletingPathExtension().lastPathComponent ?
+                    "Лабораторное исследование":reportTitle
+                let sampleDate=caption(lab,"date"),documentDate=caption(lab,"documentDate")
+                let date=sampleDate.isEmpty ? documentDate:sampleDate
                 let text=rows.map{ r in ["name","value","unit","specimen","range"].map{caption(r,$0)}.filter{!$0.isEmpty}.joined(separator:" · ") }
-                list.append(tagged(.init(id:"lab:"+id,kind:"lab",recordID:id,label:name,details:caption(lab,"date")+" · "+rows.map{caption($0,"name")}.joined(separator:", "),clinical:["Анализ",name,caption(lab,"date")]+text)))
-            } else if caption(f,"category")=="Заключения", !caption(f,"clinicalText").trim.isEmpty {
-                list.append(tagged(.init(id:"file:"+id,kind:"file",recordID:id,label:"Заключение",details:caption(f,"date"),clinical:["Сверенное заключение",caption(f,"clinicalText")])))
+                let details=[date,caption(lab,"laboratory"),caption(lab,"category"),"Показателей: \(rows.count)"].filter{!$0.isEmpty}.joined(separator:" · ")
+                list.append(tagged(.init(id:"lab:"+id,kind:"lab",recordID:id,label:reportTitle,details:details,
+                    clinical:["Анализ",clinicalTitle,date]+text,keywords:([filename]+rows.map{caption($0,"name")}).joined(separator:" "))))
+            } else if caption(f,"category") != "Лаборатория" {
+                let category=caption(f,"category"),date=caption(f,"date")
+                let checked=f["checked"] as? Bool == true
+                let verified=[caption(f,"clinicalText")]+(checked ? [caption(f,"context"),caption(f,"recommendation")]:[])
+                var unique=Set<String>()
+                let text=verified.map(\.trim).filter{!$0.isEmpty && unique.insert($0).inserted}
+                let linked=exams.filter{exam in entries(exam,"attachments").contains{caption($0,"id")==id}}
+                let status = !text.isEmpty ? "Сверенный текст" : linked.isEmpty ? "Только вид и дата" : "Данные обследования"
+                let details=[date,category,status].filter{!$0.isEmpty}.joined(separator:" · ")
+                let missing=text.isEmpty && linked.isEmpty ? ["Сверенный текст недоступен"]:[]
+                list.append(tagged(.init(id:"file:"+id,kind:"file",recordID:id,label:caption(f,"name"),details:details,
+                    clinical:["Вложение",category,date]+text+missing,children:linked.map{"exam:"+caption($0,"id")})))
             }
         }
         for prevention in entries(profile,"prevention") {
@@ -85,8 +107,13 @@ struct ConsultationDraft {
             let visitIDs=visits.filter{NativeTreatments.episode($0,profile)==id}.compactMap{$0[0] as? String}
             let ids=Set(visitIDs)
             var children=visitIDs.map{"visit:"+$0}
-            children += files.filter{ids.contains(caption($0,"visit"))}.flatMap{f in ["lab:"+caption(f,"id"),"file:"+caption(f,"id")]}
-            children += entries(profile,"exams").filter{ids.contains(caption($0,"visit"))}.map{"exam:"+caption($0,"id")}
+            for file in files where ids.contains(caption(file,"visit")) {
+                if file["lab"] != nil {children.append("lab:"+caption(file,"id"))}
+                else if caption(file,"category")=="Заключения",!caption(file,"clinicalText").trim.isEmpty {
+                    children.append("file:"+caption(file,"id"))
+                }
+            }
+            children += exams.filter{ids.contains(caption($0,"visit"))}.map{"exam:"+caption($0,"id")}
             let available=list.filter{children.contains($0.id)}
             var context=["Эпизод",episode.name]
             context += entries(profile,"measurements").filter{caption($0,"episode")==id}.map{m in ["time","name","value","unit"].map{caption(m,$0)}.filter{!$0.isEmpty}.joined(separator:" · ")}
@@ -103,15 +130,17 @@ struct ConsultationDraft {
         members.map{caption($0,"name")} + entries(profile,"addedDoctors").compactMap{($0["values"] as? [String])?.first} + entries(profile,"exams").flatMap{[caption($0,"doctor"),caption($0,"clinic")].filter{!$0.isEmpty}}
     }
 
-    static func build(question:String,template:JournalObject,sources:[ConsultationSource],selected:Set<String>,names:[String],parser:ClinicalImport) throws -> JournalObject {
+    static func build(question:String,template:JournalObject,sources:[ConsultationSource],selected:Set<String>,names:[String],
+                      clinics:[String],files:[String],parser:ClinicalImport) throws -> JournalObject {
         let direct=sources.filter{selected.contains($0.id)}
         let expanded=selected.union(direct.flatMap(\.children))
         let records=sources.filter{expanded.contains($0.id)}
-        let question=try parser.redact(question.trim,names:names)
-        let instruction=try parser.redact(caption(template,"text"),names:names)
+        func redact(_ text:String) throws->String {try parser.redact(text,names:names,clinics:clinics,files:files)}
+        let question=try redact(question.trim)
+        let instruction=try redact(caption(template,"text"))
         var parts=[instruction,question].filter{!$0.isEmpty}
         for record in records {
-            let text=try record.clinical.map{try parser.redact($0,names:names)}.joined(separator:"\n")
+            let text=try record.clinical.map(redact).filter{!$0.isEmpty}.joined(separator:"\n")
             if !text.isEmpty {parts.append(text)}
         }
         guard !question.isEmpty || !instruction.isEmpty else {throw JournalError("Введите вопрос для консультации.")}
@@ -161,8 +190,6 @@ private struct ConsultationComposer:View {
     @Environment(\.dismiss) var dismiss
     @State private var question=""
     @State private var templateID=""
-    @State private var search=""
-    @State private var tag=""
     @State private var error=""
     @State private var selected=Set<String>()
     @State private var prepared: String?
@@ -170,11 +197,13 @@ private struct ConsultationComposer:View {
     init(journal: DeviceJournal, owner: String, initialSource: String? = nil) {
         self.journal = journal
         self.owner = owner
-        _selected = State(initialValue: Set(initialSource.map { [$0] } ?? []))
+        let source=initialSource.map{$0.hasPrefix("document:") ? "file:"+String($0.dropFirst(9)):$0}
+        _selected = State(initialValue: Set(source.map { [$0] } ?? []))
     }
     var body:some View {
         let profile=journal.profile(owner)
         let all=ConsultationDraft.sources(profile,tags:entries(journal.data,"tags"))
+        let chosen=all.filter{selected.contains($0.id)}
         let templates=NativePromptLibrary.templates(journal)
         let template=templates.first{caption($0,"id")==templateID} ?? ["id":"","name":"Свой запрос","text":"","version":1] as JournalObject
         let issues=(templateID.isEmpty || templateID=="risk-factors") ?
@@ -186,21 +215,28 @@ private struct ConsultationComposer:View {
                 TextField("Что нужно разобрать?",text:$question,axis:.vertical)
                     .journalField("consultation-question",validation.visible(issues))
             }
-            Section("Данные профиля · выбрано "+String(selected.count)){
-                TextField("Найти визит, анализ или тег",text:$search)
-                Picker("Тег",selection:$tag){Text("Все теги").tag("");ForEach(Array(Set(all.flatMap(\.tags))).sorted(),id:\.self){Text($0).tag($0)}}
-                ForEach(all.filter{s in (tag.isEmpty || s.tags.contains(tag)) && (search.isEmpty || ([s.label,s.details]+s.tags).joined(separator:" ").localizedCaseInsensitiveContains(search))}){s in
-                    Toggle(isOn:Binding(get:{selected.contains(s.id)},set:{if $0{selected.insert(s.id)}else{selected.remove(s.id)}})){
-                        VStack(alignment:.leading){Text(s.label);Text(([s.details]+s.tags).joined(separator:" · ")).font(.caption).foregroundStyle(.secondary)}
-                    }
+            Section("Данные для запроса"){
+                NavigationLink {
+                    ConsultationSourceSelection(sources:all,initial:selected){selected=$0}
+                } label: {
+                    LabeledContent("Выбрать данные",value:chosen.isEmpty ? "":"Выбрано: \(chosen.count)")
                 }
+                ForEach(chosen.prefix(3)){source in
+                    Text(source.label).font(.subheadline).lineLimit(2)
+                }
+                if chosen.count>3 {Text("Ещё \(chosen.count-3)").font(.caption).foregroundStyle(.secondary)}
             }
             if !error.isEmpty {Text(error).foregroundStyle(.red)}
             Button("Проверить запрос") {
                 guard validation.submit(issues) else{return}
                 do {
                     let names=ConsultationDraft.knownNames(members:journal.members,profile:profile)
-                    let row=try ConsultationDraft.build(question:question,template:template,sources:all,selected:selected,names:names,parser:ClinicalImport())
+                    let doctors=entries(profile,"addedDoctors").compactMap{($0["values"] as? [String])?.dropFirst(2).first}
+                    let visits=(profile["addedVisits"] as? [[Any]] ?? []).compactMap{$0.count>9 ? $0[9] as? String:nil}
+                    let clinics=doctors+visits+entries(profile,"exams").map{caption($0,"clinic")}
+                    let files=entries(profile,"files").map{caption($0,"name")}
+                    let row=try ConsultationDraft.build(question:question,template:template,sources:all,selected:selected,names:names,
+                        clinics:clinics,files:files,parser:ClinicalImport())
                     try journal.changeProfile(owner){p in p["consultations"]=entries(p,"consultations")+[row]}
                     prepared=caption(row,"id")
                 } catch {self.error=error.localizedDescription}
@@ -208,6 +244,91 @@ private struct ConsultationComposer:View {
         }.journalValidation(validation).journalBackground().navigationTitle("Новая консультация")
             .navigationDestination(item:$prepared){id in ConsultationRecord(journal:journal,owner:owner,id:id)}
         .toolbar{ToolbarItem(placement:.cancellationAction){Button("Закрыть"){dismiss()}}}
+    }
+}
+
+private struct ConsultationSourceSelection:View {
+    private enum Kind:String,CaseIterable {
+        case visit,lab,file,exam,episode,indicator,prevent,medical
+        var title:String {
+            switch self {
+            case .visit: "Визиты"
+            case .lab: "Бланки анализов"
+            case .file: "Вложения"
+            case .exam: "Обследования"
+            case .episode: "Эпизоды"
+            case .indicator: "Динамика показателей"
+            case .prevent: "Профилактика"
+            case .medical: "Медкарта"
+            }
+        }
+    }
+    let sources:[ConsultationSource]
+    let apply:(Set<String>)->Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var selected:Set<String>
+    @State private var query=""
+    @State private var tag=""
+    @State private var kind=""
+    @State private var selectedOnly=false
+
+    init(sources:[ConsultationSource],initial:Set<String>,apply:@escaping(Set<String>)->Void) {
+        self.sources=sources;self.apply=apply
+        _selected=State(initialValue:initial.intersection(sources.map(\.id)))
+    }
+    var body:some View {
+        let words=ClinicalDuplicates.text(query).split(separator:" ")
+        let matches=sources.filter { source in
+            guard (!selectedOnly || selected.contains(source.id)),kind.isEmpty || source.kind==kind,
+                  tag.isEmpty || source.tags.contains(tag) else{return false}
+            let text=ClinicalDuplicates.text(([source.label,source.details,source.keywords]+source.tags).joined(separator:" "))
+            return words.allSatisfy{text.contains($0)}
+        }
+        let tags=Array(Set(sources.flatMap(\.tags))).sorted()
+        List {
+            Section("Фильтры"){
+                Picker("Тип данных",selection:$kind){
+                    Text("Все типы").tag("")
+                    ForEach(Kind.allCases,id:\.rawValue){Text($0.title).tag($0.rawValue)}
+                }
+                if !tags.isEmpty {
+                    Picker("Тег",selection:$tag){Text("Все теги").tag("");ForEach(tags,id:\.self){Text($0).tag($0)}}
+                }
+                Toggle("Только выбранные",isOn:$selectedOnly)
+                if kind==Kind.lab.rawValue && matches.count>1 && !selectedOnly {
+                    let keys=Set(matches.map(\.id)),remove=keys.isSubset(of:selected)
+                    Button(remove ? "Снять выбор с найденных бланков":"Добавить все найденные бланки (\(keys.count))"){
+                        if remove {selected.subtract(keys)}else{selected.formUnion(keys)}
+                    }
+                }
+            }
+            if matches.isEmpty {Text("Подходящих записей нет.").foregroundStyle(.secondary)}
+            ForEach(Kind.allCases,id:\.rawValue){group in
+                let rows=matches.filter{$0.kind==group.rawValue}
+                if !rows.isEmpty {
+                    Section(group.title){ForEach(rows){source in
+                        Toggle(isOn:Binding(get:{selected.contains(source.id)},set:{
+                            if $0{selected.insert(source.id)}else{selected.remove(source.id)}
+                        })){
+                            VStack(alignment:.leading,spacing:4){
+                                Text(source.label)
+                                Text(([source.details]+source.tags).filter{!$0.isEmpty}.joined(separator:" · "))
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                        }.accessibilityIdentifier("consult-source-"+source.id)
+                    }}
+                }
+            }
+        }.journalBackground().navigationTitle("Выбрать данные").navigationBarTitleDisplayMode(.inline)
+            .searchable(text:$query,placement:.navigationBarDrawer(displayMode:.always),prompt:"Врач, анализ, документ или тег")
+            .onChange(of:selectedOnly){_,enabled in if enabled {query="";kind="";tag=""}}
+            .safeAreaInset(edge:.bottom,spacing:0){
+                HStack{
+                    Text("Выбрано: \(selected.count)").font(.subheadline).foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Готово"){apply(selected);dismiss()}.buttonStyle(.borderedProminent)
+                }.padding(.horizontal,16).padding(.vertical,8).background(.regularMaterial)
+            }
     }
 }
 
