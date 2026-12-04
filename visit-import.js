@@ -82,11 +82,10 @@ async function preparePhotoVisit(input,requestedMode){
       const digest=await sourceDigest(file);if(!unique.has(digest))unique.set(digest,file);
     }
     if(route!==routes.at(-1)||patient!==person.id||readOnly){route.reading=false;return}
-    if(unique.size===1){
-      const [digest,file]=unique.entries().next().value;
-      const recent=latestProfile();
-      const saved=await matchingOriginal(patient,file,digest,recent.files.filter(f=>f.visit&&visitSource(f)));
-      const pending=saved?null:await matchingOriginal(patient,file,digest,recent.visitDrafts.filter(d=>!d.parent&&!d.manualOnly));
+    const recent=latestProfile(),prior=recent.files.filter(f=>f.visit&&visitSource(f));
+    for(const [digest,file] of unique){
+      const saved=await matchingOriginal(patient,file,digest,prior);
+      const pending=!saved&&unique.size===1?await matchingOriginal(patient,file,digest,recent.visitDrafts.filter(d=>!d.parent&&!d.manualOnly)):null;
       if(saved||pending){
         if(route===routes.at(-1)&&patient===person.id){
           status.innerHTML=saved?'Этот документ уже есть в визите. '+act('visit','Открыть существующий визит',saved.visit,'text-button'):

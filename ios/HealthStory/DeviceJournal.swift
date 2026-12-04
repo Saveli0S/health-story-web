@@ -456,30 +456,24 @@ final class DeviceJournal: ObservableObject {
         let formatter=DateFormatter();formatter.locale=Locale(identifier:"en_US_POSIX");formatter.calendar=Calendar(identifier:.gregorian);formatter.dateFormat="yyyy-MM-dd"
         let day=formatter.string(from:draft.date)
         var row:[Any]=[visitID,day,draft.title.trim,doctorID,ep["name"]!,draft.note.trim,"scope",ep["id"]!]
-        if !draft.medicines.isEmpty || !draft.clinic.trim.isEmpty {row.append(try draft.medicines.map {try $0.record()})}
+        if !draft.medicines.isEmpty || !draft.clinic.trim.isEmpty {row.append(NativeTreatments.unique(try draft.medicines.map {try $0.record()}))}
         if !draft.clinic.trim.isEmpty {row.append(draft.clinic.trim)}
         let visits=p["addedVisits"] as? [[Any]] ?? []
         let key=ClinicalDuplicates.visit(row,doctors:doctors)
         if let match=visits.first(where:{ClinicalDuplicates.visit($0,doctors:doctors)==key}),let existing=match.first as? String {
             throw DuplicateClinicalCard(id:existing)
         }
-        let source=draft.files.first(where:{$0.category=="Назначения"})
+        let source=draft.files.first(where:{$0.category=="Назначения"}) ?? draft.files.first(where:{!$0.prescriptions.isEmpty})
         let existingFiles=entries(p,"files")
         var digests=[String:String]()
         for file in draft.files {
             guard digests[file.id]==nil else {throw JournalError("В комплекте повторяется один и тот же оригинал.")}
             digests[file.id]=ClinicalDuplicates.digest(file.bytes)
         }
-        if let source,
-           let digest=digests[source.id],
-           let used=matchingOriginal(owner:owner,file:source,digest:digest,
-                                     rows:existingFiles.filter(ClinicalDuplicates.visitSource)),
-           !caption(used,"visit").isEmpty {
-            let linked=existingFiles.filter{caption($0,"visit")==caption(used,"visit")}
-            if draft.files.allSatisfy({file in
-                guard let digest=digests[file.id] else {return false}
-                return matchingOriginal(owner:owner,file:file,digest:digest,rows:linked) != nil
-            }) {throw DuplicateClinicalCard(id:caption(used,"visit"))}
+        let visitSources=existingFiles.filter(ClinicalDuplicates.visitSource)
+        for file in draft.files where ["Назначения","Заключения","Рекомендации","Другое"].contains(file.category) {
+            if let digest=digests[file.id],let original=matchingOriginal(owner:owner,file:file,digest:digest,rows:visitSources),
+               !caption(original,"visit").isEmpty {throw DuplicateClinicalCard(id:caption(original,"visit"))}
         }
         p["addedVisits"]=[row]+visits
         p["episodes"]=episodes;p["addedDoctors"]=doctors
@@ -506,6 +500,9 @@ final class DeviceJournal: ObservableObject {
             }
             if let transcript=upload.transcription {item["transcription"]=transcript}
             if !upload.issues.isEmpty {item["issues"]=upload.issues}
+            if let pending=upload.prescriptionReview {
+                item["intake"]=true;item["checked"]=false;item["proposed"]=pending
+            }
             files.append(item)
             if !originals.contains(where:{caption($0,"id")==owner+"/"+upload.id}) {
                 originals.append(["id":owner+"/"+upload.id,"type":upload.mime,"bytes":upload.bytes.base64EncodedString()])
@@ -522,9 +519,15 @@ final class DeviceJournal: ObservableObject {
     }
 }
 extension String {var trim:String {trimmingCharacters(in:.whitespacesAndNewlines)}}
-struct NativeUpload: Identifiable {var id=UUID().uuidString;var category="Назначения";let name:String;let mime:String;let bytes:Data;var raw="";var transcription:String?;var lab:LabResult?;var hasRecommendation=false;var issues:[[String:Any]]=[];var warnings:[String]=[];var readCategory:String?}
+struct NativeUpload: Identifiable {var id=UUID().uuidString;var category="Назначения";let name:String;let mime:String;let bytes:Data;var raw="";var transcription:String?;var lab:LabResult?;var hasRecommendation=false;var issues:[[String:Any]]=[];var warnings:[String]=[];var readCategory:String?;var prescriptions:[JournalObject]=[];var prescriptionReview:[JournalObject]?}
 struct NativeMedicine: Identifiable {
     var id=UUID().uuidString;var name="",strength="",form="",instructions=""
+    var documentPrescription=false
+    static func from(_ row: JournalObject, imported: Bool = false) -> Self {
+        Self(id:row["id"] as? String ?? UUID().uuidString,name:caption(row,"name"),strength:caption(row,"strength"),
+             form:caption(row,"form"),instructions:caption(row,"instructions"),documentPrescription:imported || row["documentPrescription"] as? Bool == true)
+    }
+    var fields:JournalObject {["id":id,"name":name.trim,"strength":strength.trim,"form":form.trim,"instructions":instructions.trim]}
     func field(_ name:String) -> String {"medicine-\(id)-\(name)"}
     var validationIssues:[JournalFieldIssue] {
         [("name",name,"Уточните название лекарства."),
@@ -537,7 +540,11 @@ struct NativeMedicine: Identifiable {
     }
     func record() throws -> JournalObject {
         if let issue=validationIssues.first {throw JournalError(issue.message)}
-        return ["id":id,"name":name.trim,"strength":strength.trim,"form":form.trim,"instructions":instructions.trim,"period":["start":"","end":"","planned":"","unknown":false,"closed":false] as JournalObject]
+        var row=fields
+        var period:JournalObject=["start":"","end":"","planned":"","unknown":documentPrescription,"closed":documentPrescription]
+        if documentPrescription {period["unconfirmed"]=true}
+        row["period"]=period
+        return row
     }
 }
 struct NativeVisitDraft {

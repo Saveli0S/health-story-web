@@ -169,6 +169,7 @@ function storeVisitEdit(form,v,updated){
 }
 function showVisit(id){
   const v=visitById(id),meds=prescribedForReview(id),{files,reports:linked,medicines}=visitLinkedRecords(id);
+  const pendingRx=intakeFiles(id).some(f=>!f.checked);
   const reviews=current().reviews.filter(r=>r.visit===id).slice().reverse(),notes=current().notes.filter(n=>n.visit===id);
   const deleteVisit=deletionButton('addedVisits',id,'Удалить визит');
   openPanel(person.name,v[2],`
@@ -178,15 +179,17 @@ function showVisit(id){
     ${readOnly?'':act('editVisit','Редактировать визит',id,'button secondary','edit')}
     ${readOnly?'':act('visitPrescriptions','Назначения врача',id,'button secondary','pill')}
     ${readOnly?'':act('visitLinksEditor','Связанные записи',id,'button secondary','clip')}
-    ${readOnly?'':act('intake',intakeFiles(id).some(f=>!f.checked)?'Продолжить сверку назначений':'Документы и сверка назначений',id,'button secondary','clip')}
+    ${readOnly?'':act('intake',pendingRx?'Продолжить сверку назначений':'Документы и сверка назначений',id,'button secondary','clip')}
     <div class="visit-options">${v[7]?act('brief','Сводка к приёму',v[7],'chip-link','book'):''}${readOnly?'':act('consult','Обсудить с ИИ','visit:'+id,'chip-link','spark')}
     ${!readOnly&&previousMeds(v[7],v[1],id).length?act('therapy','Пересмотреть предыдущую схему',id,'text-button','pill'):''}</div>
     ${current().changes.filter(c=>c.visit===id).map(c=>'<p class="fact-note">'+esc(decisionText(c))+'</p>').join('')}
     <nav class="visit-jumps"  aria-label="Содержание визита">${meds.length?act('jump','Назначения · '+meds.length,'visit-meds','jump-link'):''}${act('jump','Анализы · '+linked.length,'visit-labs','jump-link')}${act('jump','Вложения · '+files.length,'visit-files','jump-link')}${act('jump','Пометки · '+notes.length,'visit-notes','jump-link')}</nav>
     ${meds.length||reviews.length?`<section class="ai-box"><div><h3>${icon('spark')} Разбор лечения</h3><small>${intakeFiles(id).length||id!==person.course?.visit?'Один запрос по сверенным сведениям визита':'Деморежим · данные обрабатываются локально'}</small></div>
     ${readOnly?'':reviewReady(id)?act('analyze','Сделать ИИ-анализ лечения',id,'button primary'):'<p class="hint">'+(meds.some(m=>m.strengthUnspecified)?'Для разбора нужно уточнить дозировку.':'Для нового разбора завершите сверку назначений.')+'</p>'}${!readOnly&&current().auto&&reviewReady(id)&&!intakeFiles(id).length?act('manual','Разобрать в своём ChatGPT',id,'inline-action'):''}${reviews[0]?act('review','Последний разбор · '+stamp(reviews[0].time),reviews[0].id,'inline-action'):''}
-    ${reviews.length>1?'<details><summary>Предыдущие разборы ('+(reviews.length-1)+')</summary>'+reviews.slice(1).map(r=>act('review',stamp(r.time),r.id,'text-button')).join('')+'</details>':''}</section>
-    <section id="visit-meds" class="panel-section"><h3>Назначения врача</h3><div class="prescription-list">${meds.map((m,i)=>drugBlock(m,i,true,id)).join('')}</div></section>`:'<p class="fact-note">Пока нет сверенных лекарственных назначений.</p>'}
+    ${reviews.length>1?'<details><summary>Предыдущие разборы ('+(reviews.length-1)+')</summary>'+reviews.slice(1).map(r=>act('review',stamp(r.time),r.id,'text-button')).join('')+'</details>':''}</section>`:''}
+    <section id="visit-meds" class="panel-section"><h3>Назначения врача</h3>
+    ${meds.length?'<div class="prescription-list">'+meds.map((m,i)=>drugBlock(m,i,true,id)).join('')+'</div>':'<p class="hint">Лекарственные назначения пока не внесены.</p>'}
+    ${pendingRx?'<p class="hint">Есть строки, которые нужно сверить с оригиналом.</p>':''}</section>
     ${medicines.length?'<section class="panel-section"><h3>Связанные лекарства</h3>'+medicines.map(m=>resultRow('linkedVisitMedicine',m.id,m.title,m.detail,'pill')).join('')+'</section>':''}
     <section class="panel-section"><h3>Рекомендации врача</h3>${recommendationsSection(id)}</section>
     <section id="visit-labs" class="panel-section"><h3>Лабораторные анализы</h3>${linked.length?linked.map(l=>resultRow('lab',l.id,reportInfo(l).name,dateLabel(reportInfo(l).date),'lab')).join(''):'<p class="hint">Нет связанных бланков.</p>'}</section>

@@ -20,7 +20,7 @@ final class VisitBatchUI:XCTestCase {
         XCTAssertTrue(app.textFields.matching(NSPredicate(format:"value == %@", "Визит из веба")).firstMatch.waitForExistence(timeout:10),app.debugDescription)
         let original=app.buttons["Открыть оригинал · Второй-QA.txt"];show(original);original.tap()
         XCTAssertTrue(app.staticTexts.containing(NSPredicate(format:"label CONTAINS 'SECOND FILE QA'")).firstMatch.waitForExistence(timeout:6))
-        app.navigationBars.buttons.firstMatch.tap()
+        app.navigationBars["Второй-QA.txt"].buttons.firstMatch.tap()
         let transcription=app.buttons.matching(identifier:"Уточнить текст с оригинала").firstMatch
         show(transcription);transcription.tap()
         let text=app.textFields["Сверенный текст"]
@@ -32,9 +32,8 @@ final class VisitBatchUI:XCTestCase {
         app.terminate();profile();show(batch);batch.tap()
         XCTAssertTrue(app.textFields.matching(NSPredicate(format:"value == %@", "Визит из веба")).firstMatch.waitForExistence(timeout:6),app.debugDescription)
         let check=app.switches["Поля и дата сверены с оригиналами"];show(check)
-        for x in [0.88,0.85,0.93] where check.value as? String != "1" {
-            check.coordinate(withNormalizedOffset:CGVector(dx:x,dy:0.5)).tap()
-        }
+        if check.frame.midY > app.frame.maxY-100 {app.swipeUp()}
+        check.coordinate(withNormalizedOffset:CGVector(dx:0.92,dy:0.5)).tap()
         XCTAssertEqual(check.value as? String,"1",app.debugDescription)
         XCTAssertTrue(app.buttons["Сохранить"].isEnabled,app.debugDescription)
         app.buttons["Сохранить"].tap()

@@ -78,6 +78,16 @@ enum NativeTreatments {
     static func signature(_ m:JournalObject)->String {
         ["name","strength","form","instructions"].map{caption(m,$0).lowercased().split(whereSeparator:\.isWhitespace).joined(separator:" ")}.joined(separator:"|")
     }
+    static func prescriptionKey(_ medicine:JournalObject)->[String] {
+        ["name","strength","form","instructions"].map { key in
+            let value=ClinicalDuplicates.text(caption(medicine,key)).replacingOccurrences(of:"[.;]+$",with:"",options:.regularExpression)
+            return key=="strength" ? value.replacingOccurrences(of:" ",with:"").replacingOccurrences(of:",(?=\\d)",with:".",options:.regularExpression) : value
+        }
+    }
+    static func unique(_ medicines:[JournalObject], existing:[JournalObject]=[])->[JournalObject] {
+        var seen=Set(existing.map(prescriptionKey))
+        return medicines.filter{seen.insert(prescriptionKey($0)).inserted}
+    }
     static func medicineID(_ m:JournalObject)->String {
         let id=caption(m,"id");return id.isEmpty ? "legacy:"+signature(m):id
     }
@@ -93,18 +103,18 @@ enum NativeTreatments {
                 }
             }
             if v.count>8 {add(v[8] as? [JournalObject] ?? [],.visit,visit)}
-            for f in files where caption(f,"visit")==visit && (f["checked"] as? Bool==true || !caption(f,"lastConfirmed").isEmpty) {
+            for f in files where caption(f,"visit")==visit && (f["checked"] as? Bool==true || f["rxImported"] as? Bool==true || !caption(f,"lastConfirmed").isEmpty) {
                 add(entries(f,"meds"),.file,caption(f,"id"))
             }
             for c in changes where caption(c,"visit")==visit {
                 if let m=c["replacement"] as? JournalObject {add([m],.change,caption(c,"id"))}
             }
-            var unique:[String:NativeCourse]=[:],order:[String]=[]
+            var unique:[[String]:NativeCourse]=[:],order=[[String]]()
             for (source,m) in originals {
-                let sig=signature(m)
+                let sig=prescriptionKey(m)
                 if unique[sig]==nil {order.append(sig)}
                 let stop=changes.first{!caption(m,"id").isEmpty && caption($0,"source")==visit && caption($0,"medId")==caption(m,"id") && caption($0,"kind") != "continue"}
-                let inherited=changes.contains{caption($0,"visit")==visit && caption($0,"kind")=="continue" && signature($0["before"] as? JournalObject ?? [:])==sig}
+                let inherited=changes.contains{caption($0,"visit")==visit && caption($0,"kind")=="continue" && prescriptionKey($0["before"] as? JournalObject ?? [:])==sig}
                 unique[sig]=NativeCourse(id:source,visit:visit,episode:episode(v,p),date:field(v,1),visitTitle:field(v,2),medicine:m,change:stop,continued:inherited)
             }
             courses += order.compactMap{unique[$0]}

@@ -206,10 +206,10 @@ else:
     if args.case=="batch":
         profile["files"]=[]
         profile["visitDrafts"]=[
-            dict(id="source1",kind="Назначения",state="read",name="Назначение-QA.txt",type="text/plain",raw="FIRST FILE QA",
+            dict(id="source1",kind="Назначения",state="read",name="Назначение-QA.txt",type="text/plain",raw="FIRST FILE QA\nПлан обследования и лечения по причине обращения:\nМакетин 1,5 мг по 1 таблетке утром\n? 7 мг по 1 таблетке вечером\nОстатин ? мг по 1 таблетке вечером",
                  fields=dict(title="Визит из веба",doctor="d",episode="ep",date="2026-03-01",note="Проверка комплекта",recommendation="Проверить бланк"),
                  manualMeds=[dict(id="medicine",name="Учебный препарат",strength="2 мг",instructions="Учебная схема")]),
-            dict(id="source2",parent="source1",kind="Рекомендации",state="read",name="Второй-QA.txt",type="text/plain",raw="SECOND FILE QA")]
+            dict(id="source2",parent="source1",kind="Рекомендации",state="read",name="Второй-QA.txt",type="text/plain",raw="SECOND FILE QA\nНазначения:\nМакетин 1.5мг по 1 таблетке утром")]
     if args.case=="lab":
         profile["files"]=[
             dict(id="qa-hdl-"+str(i),name="Липидограмма QA "+date+".txt",type="text/plain",category="Лаборатория",date=date,visit="",
@@ -346,13 +346,18 @@ if treatment or args.case in ("review","review-direct","visit-files","lab","batc
         assert not p["visitDrafts"] and len(p["addedVisits"])==len(profile["addedVisits"])+1
         row=next(v for v in p["addedVisits"] if v[2]=="Визит из веба")
         assert row[7]=="ep" and row[8][0]["strength"]=="2 мг" and row[5]=="Проверка комплекта"
+        assert [m["name"] for m in row[8]]==["Учебный препарат","Макетин"]
+        assert row[8][1]["period"]["unconfirmed"] and row[8][1]["period"]["closed"]
         assert len(p["files"])==2 and all(f["visit"]==row[0] for f in p["files"])
+        pending=next(f for f in p["files"] if f["id"]=="source1")
+        assert pending["intake"] and not pending["checked"]
+        assert [(m["name"],m["strength"]) for m in pending["proposed"]]==[("","7 мг"),("Остатин","? мг")]
         transcribed=next(f for f in p["files"] if f.get("transcription"))
         assert "Не перезаписывать ручную правку" in transcribed["transcription"]
-        assert transcribed["raw"] in {"FIRST FILE QA","SECOND FILE QA"}
+        assert transcribed["raw"] in {f["raw"] for f in profile["visitDrafts"]}
         assert sorted(f["id"] for f in saved["files"])==["p-main/source1","p-main/source2"]
-        assert {base64.b64decode(f["bytes"]) for f in saved["files"]}=={b"FIRST FILE QA",b"SECOND FILE QA"}
-        print("PASS resumed web batch, corrected transcript, unchanged originals and manually entered fields")
+        assert {base64.b64decode(f["bytes"]) for f in saved["files"]}=={f["raw"].encode() for f in profile["visitDrafts"]}
+        print("PASS resumed web batch, one imported prescription, two unclear rows saved for review and unchanged originals")
         sys.exit(0)
     if args.case=="lab":
         import hashlib

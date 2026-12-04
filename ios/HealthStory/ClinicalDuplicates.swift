@@ -51,8 +51,8 @@ enum ClinicalDuplicates {
     }
 
     static func visitSource(_ row:JournalObject) -> Bool {
-        caption(row,"category")=="Назначения" &&
-            (row["visitSource"] as? Bool==true || row["visitImportRevision"] != nil ||
+        row["visitSource"] as? Bool==true || caption(row,"category")=="Назначения" &&
+            (row["visitImportRevision"] != nil ||
              (row["intake"] as? Bool != true && !caption(row,"raw").isEmpty))
     }
 }

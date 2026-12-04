@@ -11,6 +11,7 @@ struct VisitAttachmentIntake: View {
     @State private var photos=[PhotosPickerItem]()
     @State private var ids=Set<String>()
     @State private var error=""
+    @State private var reading=false
 
     var body:some View {
         Form {
@@ -18,7 +19,7 @@ struct VisitAttachmentIntake: View {
                 Button("Выбрать файлы"){picker=true}
                 PhotosPicker("Из фото",selection:$photos,matching:.images)
                 if UIImagePickerController.isSourceTypeAvailable(.camera) {Button("Снять документ"){camera=true}}
-            }.disabled(journal.busy || !journal.editable)
+            }.disabled(journal.busy || !journal.editable || reading)
             if !uploads.isEmpty {
                 Section("Категория и оригинал"){
                     ForEach($uploads){$file in
@@ -29,8 +30,8 @@ struct VisitAttachmentIntake: View {
                             AttachmentView(original:.init(id:file.id,type:file.mime,bytes:file.bytes),name:file.name)
                         }
                     }.onDelete{uploads.remove(atOffsets:$0)}
-                    Button("Прикрепить к визиту"){save()}.disabled(journal.busy || !journal.editable)
-                }
+                    Button(reading ? "Распознаём документы…" : "Прикрепить к визиту"){save()}
+                }.disabled(journal.busy || !journal.editable || reading)
             }
             if !ids.isEmpty {
                 Section("Сохранено"){
@@ -66,10 +67,27 @@ struct VisitAttachmentIntake: View {
     }
 
     private func save(){
-        do {
-            ids.formUnion(try journal.addVisitAttachments(owner:owner,visit:visit,uploads:uploads))
-            uploads=[];error=""
-        }catch{self.error=error.localizedDescription}
+        reading=true;error=""
+        Task {
+            defer {reading=false}
+            do {
+                let parser=try ClinicalImport()
+                var prepared=[NativeUpload]()
+                for var file in uploads {
+                    if ["Назначения","Рекомендации","Заключения","Другое"].contains(file.category),!file.name.lowercased().hasSuffix(".zip") {
+                        let bytes=file.bytes,mime=file.mime
+                        if let found=try? await Task.detached(operation:{try ClinicalOCR.read(bytes,mime:mime)}).value {
+                            file.raw=found.text;file.issues=found.uncertainLines
+                            let result=parser.prescriptions(text:found.text,issues:found.uncertainLines,category:file.category)
+                            file.prescriptions=result.ready;file.prescriptionReview=result.pending
+                        } else if file.category=="Назначения" {file.prescriptionReview=[]}
+                    }
+                    prepared.append(file)
+                }
+                ids.formUnion(try journal.addVisitAttachments(owner:owner,visit:visit,uploads:prepared))
+                uploads=[]
+            }catch{self.error=error.localizedDescription}
+        }
     }
 }
 
@@ -79,6 +97,7 @@ extension DeviceJournal {
             throw JournalError("Визит недоступен для изменения.")
         }
         let known=entries(profile(owner),"files").filter{caption($0,"visit")==visit}
+        var knownRx=NativeTreatments.all(profile(owner)).filter{$0.visit==visit}.map(\.medicine)
         var ids=[String](),added=[NativeUpload](),rows=[JournalObject]()
         for file in uploads {
             let digest=ClinicalDuplicates.digest(file.bytes)
@@ -89,6 +108,14 @@ extension DeviceJournal {
                                    "date":dayString(),"visit":visit,"sourceDigest":digest]
             if ["Назначения","Рекомендации","Заключения"].contains(file.category) {
                 row["intake"]=true;row["checked"]=false
+            }
+            if !file.prescriptions.isEmpty || file.prescriptionReview != nil {
+                let drugs=try NativeTreatments.unique(file.prescriptions,existing:knownRx).map{try NativeMedicine.from($0,imported:true).record()}
+                knownRx += drugs
+                row["raw"]=file.raw;row["issues"]=file.issues
+                row["intake"]=true;row["checked"]=file.prescriptionReview==nil
+                row["meds"]=drugs;row["rxImported"] = !drugs.isEmpty
+                row["proposed"]=file.prescriptionReview
             }
             added.append(file);rows.append(row);ids.append(file.id)
         }
@@ -107,7 +134,7 @@ struct VisitAttachmentLinks: View {
             if journal.editable && caption(row,"category")=="Лаборатория" {
                 NavigationLink("Сверить показатели · "+name){LabReview(journal:journal,owner:owner,file:row)}
             } else if journal.editable && row["intake"] as? Bool==true {
-                NavigationLink("Сверить сведения · "+name){VisitAttachmentReview(journal:journal,owner:owner,file:row)}
+                NavigationLink((row["checked"] as? Bool==true ? "Посмотреть сведения · " : "Сверить сведения · ")+name){VisitAttachmentReview(journal:journal,owner:owner,file:row)}
             }
         }
     }
@@ -131,11 +158,8 @@ private struct VisitAttachmentReview: View {
         let key=category=="Рекомендации" ? "recommendation":category=="Заключения" ? "clinicalText":"context"
         let draft=file["draft"] as? JournalObject ?? [:]
         _text=State(initialValue:draft[key] as? String ?? caption(file,key))
-        let rows=draft["meds"] as? [JournalObject] ?? entries(file,"meds")
-        _medicines=State(initialValue:rows.map{row in
-            NativeMedicine(id:row["id"] as? String ?? UUID().uuidString,name:caption(row,"name"),strength:caption(row,"strength"),
-                           form:caption(row,"form"),instructions:caption(row,"instructions"))
-        })
+        let rows=draft["meds"] as? [JournalObject] ?? NativeTreatments.unique(entries(file,"meds")+entries(file,"proposed"))
+        _medicines=State(initialValue:rows.map{NativeMedicine.from($0,imported:true)})
     }
     var body:some View {
         let issues=medicines.flatMap(\.validationIssues)+(reviewed ? [] : [
@@ -149,7 +173,7 @@ private struct VisitAttachmentReview: View {
             NavigationLink("Открыть оригинал"){DeviceAttachment(journal:journal,owner:owner,id:caption(file,"id"),name:caption(file,"name"))}
             Button(reading ? "Распознаём…" : "Распознать на iPhone"){Task {await recognize()}}.disabled(reading || journal.busy)
             TextField("Сведения по оригиналу",text:$text,axis:.vertical).lineLimit(4...9).disabled(reading)
-            if caption(file,"category")=="Назначения" {
+            if caption(file,"category")=="Назначения" || !medicines.isEmpty || file["proposed"] != nil {
                 Section("Лекарства"){
                     ForEach($medicines){$medicine in
                         TextField("Название",text:$medicine.name).journalField(medicine.field("name"),visible)
@@ -177,7 +201,7 @@ private struct VisitAttachmentReview: View {
             try ClinicalImport().apply(text:found.text,issues:found.uncertainLines,upload:&source,draft:&draft)
             if !found.text.trim.isEmpty {
                 text=draft.recommendation.trim.isEmpty ? found.text:draft.recommendation
-                if medicines.isEmpty {medicines=draft.medicines}
+                if medicines.isEmpty {medicines=draft.medicines+(source.prescriptionReview ?? []).map{NativeMedicine.from($0,imported:true)}}
             }
             if !found.uncertainLines.isEmpty {error="Некоторые строки неясны. Сверьте текст и дозировки с оригиналом."}
             else if found.text.trim.isEmpty {error="Текст не распознан. Можно заполнить сведения вручную."}
@@ -196,16 +220,21 @@ private struct VisitAttachmentReview: View {
                 let category=caption(file,"category")
                 if category=="Рекомендации" {files[index]["recommendation"]=text.trim}
                 else if category=="Заключения" {files[index]["clinicalText"]=text.trim}
-                else {
+                else {files[index]["context"]=text.trim}
+                if !drugs.isEmpty || file["meds"] != nil {
+                    var comparison=profile
+                    comparison["files"]=files.filter{caption($0,"id") != caption(file,"id")}
+                    let known=NativeTreatments.all(comparison).filter{$0.visit==caption(file,"visit")}.map(\.medicine)
                     let prior=entries(file,"meds")
-                    files[index]["context"]=text.trim
-                    files[index]["meds"]=drugs.map{drug in
+                    files[index]["meds"]=NativeTreatments.unique(drugs,existing:known).map{drug in
                         var result=drug
                         if let same=prior.first(where:{caption($0,"id")==caption(drug,"id")}),let period=same["period"] {result["period"]=period}
                         return result
                     }
                 }
                 files[index].removeValue(forKey:"draft")
+                files[index].removeValue(forKey:"proposed")
+                files[index].removeValue(forKey:"rxImported")
                 files[index]["checked"]=true
                 files[index]["lastConfirmed"]=ISO8601DateFormatter().string(from:Date())
                 profile["files"]=files

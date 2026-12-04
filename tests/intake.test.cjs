@@ -25,6 +25,23 @@ test('a new document uses its own dose and keeps a missing regimen unresolved',(
   assert.equal(meds[1].instructions,'');
 });
 
+test('import splits an examination plan into reliable prescriptions and rows to verify',()=>{
+  const run=browserTab();
+  const source=['Анамнез: Ранее отменён Учебный 5 мг.','План обследования и 1. Амбулаторный режим',
+    'лечения по причине','обращения','- Макетин спрей 1,5 мг/мл по 1 дозе утром.',
+    '- Макетин спрей 1.5мг/мл по 1 дозе утром','- Запасин сироп ? мг по 2 мл вечером',
+    '- ? 7 мг по 1 таблетке утром','- Безконцентрин по 3 мл утром','Доп. рекомендации','Чужая строка 5 мг по 1 дозе'].join('\n');
+  const {ready,pending,needsReview}=run('prescriptionImport('+JSON.stringify(source)+')');
+  assert.deepEqual(Array.from(ready,m=>[m.name,m.strength]),[['Макетин','1,5 мг/мл']]);
+  assert.deepEqual(Array.from(pending,m=>[m.name,m.strength]),[['Запасин','? мг'],['','7 мг'],['Безконцентрин','']]);
+  assert.equal(needsReview,true);
+  const recognized='Лист назначений\nМакетин таблетки 12 мг\nПо 1 таблетке утром';
+  const lowConfidence=run('prescriptionImport('+JSON.stringify(recognized)+',[{text:"Макетин таблетки 12 мг",words:[{text:"Макетин",confidence:32}]}])');
+  assert.equal(lowConfidence.ready.length,0);
+  assert.equal(lowConfidence.pending.length,1);
+  assert.equal(run('prescriptionImport("Анализ: показатель железа 5 мг",[],false).needsReview'),false);
+});
+
 test('treatment recommendations wrap prescriptions across lines and do not treat a package size as a strength',()=>{
   const run=browserTab();
   const source='Рекомендации по обследованию: записаться на осмотр\n'+

@@ -737,6 +737,9 @@ private struct VisitEditor: View {
                 Toggle("Поля и дата сверены с оригиналами",isOn:$draft.checked).journalField("visit-review",visible)
             }
             Section("Назначения") {
+                if draft.files.contains(where:{$0.prescriptionReview != nil}) {
+                    Text("Неразборчивые назначения останутся на сверку во вложениях визита.").font(.footnote)
+                }
                 ForEach($draft.medicines){$m in VStack(alignment:.leading) {
                     TextField("Лекарство",text:$m.name).journalField(m.field("name"),visible)
                     TextField("Дозировка",text:$m.strength).journalField(m.field("strength"),visible)
@@ -866,7 +869,13 @@ private struct VisitEditor: View {
         if draft.clinic.isEmpty {draft.clinic=parsed.clinic}
         if draft.note.isEmpty {draft.note=parsed.note}
         if draft.recommendation.isEmpty {draft.recommendation=parsed.recommendation}
-        if draft.medicines.isEmpty {draft.medicines=parsed.medicines}
+        draft.medicines.removeAll { medicine in
+            original.prescriptions.contains { row in
+                caption(row,"id")==medicine.id && NativeTreatments.prescriptionKey(row)==NativeTreatments.prescriptionKey(medicine.fields)
+            }
+        }
+        let known=Set(draft.medicines.map { NativeTreatments.prescriptionKey($0.fields) })
+        draft.medicines += parsed.medicines.filter{!known.contains(NativeTreatments.prescriptionKey($0.fields))}
         if !draft.recognizedDate && dayString(draft.date)==dayString() && parsed.recognizedDate {
             draft.date=parsed.date;draft.recognizedDate=true
         }
@@ -891,7 +900,10 @@ private struct VisitEditor: View {
                     upload.issues=result.uncertainLines;upload.warnings=result.warnings;upload.readCategory=file.category
                     if !result.text.isEmpty {
                         parser.apply(text:result.text,issues:result.uncertainLines,upload:&upload,draft:&draft)
-                    } else if upload.warnings.isEmpty {upload.warnings=["Текст не распознан. Заполните сведения по оригиналу."]}
+                    } else {
+                        if upload.category=="Назначения" {upload.prescriptionReview=[]}
+                        if upload.warnings.isEmpty {upload.warnings=["Текст не распознан. Заполните сведения по оригиналу."]}
+                    }
                     draft.files[index]=upload
                     _=persist()
                 }

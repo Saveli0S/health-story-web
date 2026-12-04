@@ -84,6 +84,10 @@ struct ClinicalImport {
         let info=js.objectForKeyedSubscript("parseLabText")?.call(withArguments:[text,name,issues])?.toDictionary() as? JournalObject ?? [:]
         return LabResult.from(info)
     }
+    func prescriptions(text:String, issues:[JournalObject], category:String) -> (ready:[JournalObject], pending:[JournalObject]?) {
+        let result=js.objectForKeyedSubscript("prescriptionImport")?.call(withArguments:[text,issues,category=="Назначения"])?.toDictionary() as? JournalObject ?? [:]
+        return (entries(result,"ready"),result["needsReview"] as? Bool == true ? entries(result,"pending") : nil)
+    }
     func apply(text:String,issues:[[String:Any]]=[],upload:inout NativeUpload,draft:inout NativeVisitDraft) {
         upload.raw=text
         if upload.category=="Назначения" {
@@ -99,13 +103,13 @@ struct ClinicalImport {
         }
         if upload.category=="Лаборатория" {
             upload.lab=parseLab(text:text,name:upload.name,issues:issues)
-        } else if upload.category=="Назначения" || upload.category=="Рекомендации" {
+        } else if ["Назначения","Рекомендации","Заключения","Другое"].contains(upload.category) {
             let textRec=js.objectForKeyedSubscript("recommendationText")?.call(withArguments:[text])?.toString() ?? ""
-            if !textRec.trim.isEmpty {draft.recommendation = [draft.recommendation,textRec].filter{!$0.isEmpty}.joined(separator:"\n");upload.hasRecommendation=true}
-            if upload.category=="Назначения" {
-                let meds=js.objectForKeyedSubscript("proposedMedicines")?.call(withArguments:[text,issues])?.toArray() as? [JournalObject] ?? []
-                draft.medicines += meds.map{NativeMedicine(name:caption($0,"name"),strength:caption($0,"strength"),form:caption($0,"form"),instructions:caption($0,"instructions"))}
-            }
+            if ["Назначения","Рекомендации"].contains(upload.category),!textRec.trim.isEmpty {draft.recommendation = [draft.recommendation,textRec].filter{!$0.isEmpty}.joined(separator:"\n");upload.hasRecommendation=true}
+            let result=prescriptions(text:text,issues:issues,category:upload.category)
+            upload.prescriptions=result.ready
+            upload.prescriptionReview=result.pending
+            draft.medicines += NativeTreatments.unique(result.ready,existing:draft.medicines.map(\.fields)).map{NativeMedicine.from($0,imported:true)}
         }
     }
 }

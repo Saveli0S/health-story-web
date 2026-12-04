@@ -16,7 +16,10 @@ enum VisitDrafts {
          "doctor":draft.doctorSelection,"doctorName":draft.doctor,"specialty":draft.specialty,"clinic":draft.clinic,"note":draft.note,"recommendation":draft.recommendation]
     }
     static func medicines(_ draft:NativeVisitDraft) -> [JournalObject] {
-        draft.medicines.map{["id":$0.id,"name":$0.name,"strength":$0.strength,"form":$0.form,"instructions":$0.instructions]}
+        draft.medicines.map { medicine in
+            ["id":medicine.id,"name":medicine.name,"strength":medicine.strength,"form":medicine.form,
+             "instructions":medicine.instructions,"documentPrescription":medicine.documentPrescription]
+        }
     }
 
     static func documents(_ draft:NativeVisitDraft, previous:[JournalObject], manualID:String=UUID().uuidString) -> [JournalObject] {
@@ -36,6 +39,8 @@ enum VisitDrafts {
             row["raw"]=file.raw;row["issues"]=file.issues;row["warnings"]=file.warnings
             row["transcription"]=file.transcription
             row["readCategory"]=file.readCategory;row["readError"]=file.warnings.joined(separator:"\n")
+            row["prescriptions"]=file.prescriptions
+            row["prescriptionReview"]=file.prescriptionReview
             row["state"]=file.readCategory != nil ? "read" : row["state"] ?? "queued"
             if let lab=file.lab {row["labDraft"]=lab.json}
             if file.id==root {
@@ -64,18 +69,22 @@ enum VisitDrafts {
         draft.episode=entries(profile,"episodes").first{caption($0,"id")==draft.episodeID}?["name"] as? String ?? caption(fields,"episodeName")
         let fmt=DateFormatter();fmt.locale=Locale(identifier:"en_US_POSIX");fmt.dateFormat="yyyy-MM-dd";fmt.isLenient=false
         if let date=fmt.date(from:caption(fields,"date")){draft.date=date;draft.recognizedDate=main["recognizedDate"] as? Bool ?? true}
-        draft.medicines=(main["manualMeds"] as? [JournalObject] ?? rows.flatMap{entries($0,"proposed")}).map{
-            NativeMedicine(id:$0["id"] as? String ?? UUID().uuidString,name:caption($0,"name"),strength:caption($0,"strength"),form:caption($0,"form"),instructions:caption($0,"instructions"))
-        }
+        draft.medicines=entries(main,"manualMeds").map{NativeMedicine.from($0)}
         for row in rows where row["manualOnly"] as? Bool != true {
             let id=caption(row,"id")
             guard let bytes=originals[id] else {throw JournalError("Для продолжения загрузите оригиналы черновика.")}
             var file=NativeUpload(id:id,category:row["kind"] as? String ?? "Назначения",name:caption(row,"name"),mime:caption(row,"type"),bytes:bytes)
             file.raw=caption(row,"raw");file.transcription=row["transcription"] as? String;file.issues=entries(row,"issues")
+            file.prescriptions=entries(row,"prescriptions");file.prescriptionReview=row["prescriptionReview"] as? [JournalObject]
             file.warnings=row["warnings"] as? [String] ?? [caption(row,"readError")].filter{!$0.isEmpty}
             file.readCategory=row["readCategory"] as? String ?? (caption(row,"state")=="read" ? file.category:nil)
             if let lab=row["labDraft"] as? JournalObject{file.lab=LabResult.from(lab)}
             else if file.category=="Лаборатория",!file.raw.isEmpty{file.lab=try ClinicalImport().parseLab(text:file.raw,name:file.name,issues:file.issues)}
+            if row["prescriptions"]==nil,file.readCategory != nil,["Назначения","Рекомендации","Заключения","Другое"].contains(file.category) {
+                let result=try ClinicalImport().prescriptions(text:file.transcription ?? file.raw,issues:file.issues,category:file.category)
+                file.prescriptions=result.ready;file.prescriptionReview=result.pending
+                draft.medicines += NativeTreatments.unique(result.ready,existing:draft.medicines.map(\.fields)).map{NativeMedicine.from($0,imported:true)}
+            }
             draft.files.append(file)
         }
         return draft

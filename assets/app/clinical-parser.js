@@ -170,11 +170,14 @@ function recommendationChecklist(sources){
 }
 
 const treatmentRecommendationHeading=/^рекомендации\s+по\s+(?:медикаментозному\s+)?лечению\s*(?=[:.·–—-]|$)/iu;
-const activeRxHeading=/^(?:рекомендации по (?:медикаментозному )?лечению|(?:лекарственные |врачебные |новые |текущие )?назначения(?: врача)?|лист назначений|(?:медикаментозное |назначенное |рекомендованное )?лечение|(?:новая |текущая )схема(?: лечения)?|назначено|назначен[аы]?|принимать)\s*(?=[:.·–—-]|$)[:.·–—-]*\s*/iu;
+const activeRxHeading=/^(?:рекомендации по (?:медикаментозному )?лечению|(?:лекарственные |врачебные |новые |текущие )?назначения(?: врача)?|лист назначений|(?:медикаментозное |назначенное |рекомендованное )?лечение(?: по рекомендациям\s+\S+)?|(?:новая |текущая )схема(?: лечения)?|назначено|назначен[аы]?|принимать)\s*(?=[:.·–—-]|$)[:.·–—-]*\s*/iu;
+const visitPlanHeading=/^план обследования и(?:\s+лечения(?:\s+по причине(?:\s+обращения)?)?)?(?=[:.\s–—-]|$)[:.\s–—-]*/iu;
+const visitPlanFragment=/^(?:лечения по причине(?:\s+обращения)?|обращения)\s*$/iu;
+const visitPlanEnd=/^(?:доп\.?(?:\s*рекомендации)?|консультант|печать)(?=[:.\s–—-]|$)/iu;
 const historyRxHeading=/^(?:аллерги[яию]|аллергологический анамнез|аллерг\.\s*анамнез|побочные реакции|нежелательные реакции|лекарственная (?:аллергия|непереносимость)|непереносимость|анамнез|медикаментозный анамнез|история (?:лекарств|лечения|назначений)|отмен(?:а|ить)(?: препаратов)?|предыдущ(?:ая|ее|ие) (?:схема|лечение|назначения)|(?:отмен[её]нные|прежние) (?:лекарства|назначения|препараты)|ранее (?:принимал[аи]?|назначено|применял[аи]?)|принимал[аи]? ранее)(?=[:.\s–—-]|$)/iu;
 const inactiveRxText=/(?:аллерги[яиюч]|непереносим|противопоказан|отмен[еёяи]|прекрат(?:ить|ил|ила)|исключить|не\s+(?:приним|назнач|примен|использ)|(?:ранее|в прошлом)\s+(?:приним|назнач|примен|получ))/iu;
 const otherRxHeading=/^(?:рекомендации(?: врача)?|рекомендовано|жалобы|заключение|обследование|диагноз|результаты|подпись|осмотр|показатели|лабораторные исследования)(?=[:.\s–—-]|$)/iu;
-const rxDose=/\d+(?:[.,]\d+)?(?:\s*\/\s*\d+(?:[.,]\d+)?)?\s*(?:мкг|мг|мл|ме|ед|г|%|mcg|mg|ml|iu)(?![\p{L}])(?:\s*\/\s*(?:доза|дозу|дозы|мл|табл\.?|ml))?/iu;
+const rxDose=/\d+(?:[.,]\d+)?(?:\s*\/\s*\d+(?:[.,]\d+)?)?\s*(?:мкг|мг|мл|ме|ед|г|%|mcg|mg|ml|iu)(?![\p{L}])(?:\s*\/\s*(?:\d+(?:[.,]\d+)?\s*)?(?:доза|дозу|дозы|мл|табл\.?|ml))?/iu;
 const rxUnknown=/[?？�]+\s*(?:мкг|мг|мл|г|%|mg|ml)?|неразборчиво(?:\s+(?:мкг|мг|мл|г|%))?/iu;
 const rxForm=/(?<!\p{L})(?:назальный спрей|спрей|таблетк[аиуеы]?|табл\.?|раствор|сироп|капсул[аы]?|крем|мазь|капли|гель)(?!\p{L})/iu;
 const rxRegimen=/^(?:по\s|принимать\s|наносить\s|закапывать\s|внутрь|\d+\s*(?:раз|табл|капс))/iu;
@@ -183,7 +186,10 @@ const stripRxBullet=t=>t.trim().replace(/^(?:(?:[•*–—-]|\d+[.)])\s*)+/u,''
 const ocrLineKey=s=>s.toLowerCase().replace(/[^\p{L}\d?]/gu,'');
 
 function hasTreatmentRecommendations(raw){
-  return raw.split(/\r?\n/).some(line=>treatmentRecommendationHeading.test(stripRxBullet(line)));
+  return raw.split(/\r?\n/).some(line=>{
+    const text=stripRxBullet(line);
+    return treatmentRecommendationHeading.test(text)||visitPlanHeading.test(text);
+  });
 }
 
 function historyMedicationLines(raw){
@@ -203,21 +209,26 @@ function historyMedicationLines(raw){
 }
 function proposedMedicines(raw,issues=[]){
   const lines=raw.split(/\r?\n/).map(s=>s.trim()).filter(Boolean),meds=[];
-  const hasActiveSection=lines.some(s=>activeRxHeading.test(stripRxBullet(s)));
-  let active=!hasActiveSection, explicit=false;
+  const hasActiveSection=lines.some(s=>activeRxHeading.test(stripRxBullet(s))||visitPlanHeading.test(stripRxBullet(s)));
+  let active=!hasActiveSection, explicit=false, plan=false;
   for(let i=0;i<lines.length;i++){
     const source=lines[i];
     let line=stripRxBullet(source);
     if(historyRxHeading.test(line)){active=false;continue}
-    if(activeRxHeading.test(line)){active=explicit=true;line=stripRxBullet(line.replace(activeRxHeading,''))}
+    if(visitPlanHeading.test(line)){active=explicit=plan=true;line=stripRxBullet(line.replace(visitPlanHeading,''))}
+    else if(plan&&visitPlanFragment.test(line))continue;
+    else if(plan&&visitPlanEnd.test(line))break;
+    else if(activeRxHeading.test(line)){active=explicit=true;line=stripRxBullet(line.replace(activeRxHeading,''))}
     else if(otherRxHeading.test(line)){
       if(hasActiveSection||!/^(?:жалобы|диагноз|осмотр)(?=[:.\s–—-]|$)/iu.test(line))active=false;
       continue;
     }
     if(!line||!active||inactiveRxText.test(line)||rxRegimen.test(line)||(!explicit&&/^[^:]{1,45}:\s*\p{L}/u.test(line)))continue;
     if(/^(?:уход|диета|контроль|консультация|повторн\S*\s+при[её]м)(?=[:.\s]|$)/iu.test(line)){
-      active=false;continue;
+      if(!plan)active=false;
+      continue;
     }
+    if(plan&&/^(?:амбулаторн\S*\s+режим|дробное\s+пить[её]|термометрия|оак|оам|гимнастика|наблюдение|явка)(?=[:.\s]|$)/iu.test(line))continue;
     if(/^(?:отмен[её]н[аоы]?|отменить|прекратить|не принимать)(?:\s+(?:ранее|врачом|сегодня|на прошлом визите))?\s*[.!]?$/iu.test(lines[i+1]||''))continue;
     let followingIndex=i+1;
     if(explicit&&/\([^)]*$/u.test(line)&&/^[\p{L}+\s-]+\)(?:\s|$)/u.test(lines[followingIndex]||''))
@@ -225,7 +236,13 @@ function proposedMedicines(raw,issues=[]){
     if(explicit&&/^(?:мазь|крем|гель)(?=\s|$)/iu.test(lines[followingIndex]||'')&&
         !rxDose.test(line)&&!rxUnknown.test(line))line+=' '+lines[followingIndex++];
     const following=rxRegimen.test(lines[followingIndex]||'')?lines[followingIndex]:'';
-    const dose=line.match(rxDose),unknown=line.match(rxUnknown);
+    const onLineRegimen=explicit?line.match(/\s+(?=(?:по\s+(?:\d|[?？�])|наносить\s|закапывать\s))/iu):null;
+    const product=onLineRegimen?line.slice(0,onLineRegimen.index):line;
+    const form=line.match(rxForm)?.[0]||'';
+    const regimen=onLineRegimen?cleanRxEdge(line.slice(onLineRegimen.index)):'';
+    const productName=value=>cleanRxEdge(cleanRxEdge(value.replace(rxForm,'')).replace(/^(?:продолжить|начать)\s+/iu,''));
+    const unknownName=/^(?:[?？�]+|неразборчиво)(?=\s|$)/iu.test(productName(product));
+    const dose=product.match(rxDose),unknown=unknownName?null:product.match(rxUnknown);
     // An unclear token wins if it is where the dose should be, before a later quantity.
     const match=unknown&&(!dose||unknown.index<=dose.index)?unknown:dose;
     if(!match){
@@ -234,24 +251,57 @@ function proposedMedicines(raw,issues=[]){
         meds.push({id:uid(),name:topical[1],strength:'',strengthUnspecified:true,form:topical[2],instructions:cleanRxEdge(following)});
         i=followingIndex;
       }
+      else if(unknownName&&regimen){
+        meds.push({id:uid(),name:'',strength:'',form,instructions:regimen,needsReview:true});
+      }
+      else if(explicit&&regimen&&/^[\p{L}\d][\p{L}\d\s()–-]{1,60}$/u.test(productName(product))&&
+          !/^(?:туалет|ингаляц|при\s|оральн|осмотр|промыва|полоска)/iu.test(productName(product))){
+        meds.push({id:uid(),name:productName(product),strength:'',form,instructions:regimen});
+      }
       continue;
     }
-    const prefix=line.slice(0,match.index),form=line.match(rxForm)?.[0]||'';
-    const name=cleanRxEdge(prefix.replace(rxForm,''));
-    if(!name||name.length>90||!/[\p{L}]/u.test(name))continue;
+    const prefix=product.slice(0,match.index);
+    const name=unknownName?'':productName(prefix);
+    if(!unknownName&&(!name||name.length>90||!/[\p{L}]/u.test(name)))continue;
     const tail=cleanRxEdge(line.slice(match.index+match[0].length));
     const tailWithoutForm=cleanRxEdge(tail.replace(new RegExp('^(?:'+rxForm.source+')','iu'),'')
       .replace(/^[N№]\s*\d+\s*(\([^)]*\))?\s*[–—-]\s*/iu,(_,qualifier)=>qualifier?qualifier+' ':''));
     const inline=/[\p{L}\d]/u.test(tailWithoutForm)?tailWithoutForm:'';
-    const continuation=!following&&inline&&/^в\s+(?:день|сутки|неделю)(?=\s|[;–—-]|$)/iu.test(lines[i+1]||'')?lines[i+1]:'';
+    const continuation=!following&&inline&&/^(?:в\s+(?:день|сутки|неделю)|дн[еяй]+)(?=\s|[;–—-]|$)/iu.test(lines[i+1]||'')?lines[i+1]:'';
     const issue=issues.find(x=>ocrLineKey(x.text)===ocrLineKey(source));
     const uncertainDose=issue&&(!issue.words?.length||issue.words.some(w=>w.confidence<65&&(
       /\d|[?？�]/u.test(w.text)||/^(?:мг|мкг|мл|г|ед|ме|mg|ml|mcg|iu|%)\W*$/iu.test(w.text))));
-    meds.push({id:uid(),name,strength:uncertainDose?'':match[0],form:form.replace(/^таблетке$/iu,'таблетки'),
-      instructions:[inline,following,continuation].filter(Boolean).map(cleanRxEdge).join(' ')});
+    const suspectName=plan&&/^(?:при\s|ингаляц|орошать|туалет|закладывать)/iu.test(name);
+    const incompleteStrength=/^\d+(?:[.,]\d+)?\s*\/\s*\d/u.test(match[0]);
+    meds.push({id:uid(),name:suspectName?'':name,strength:uncertainDose||incompleteStrength?'':match[0],form:form.replace(/^таблетке$/iu,'таблетки'),
+      instructions:[inline,following,continuation].filter(Boolean).map(cleanRxEdge).join(' '),
+      ...((issue||suspectName||incompleteStrength||lines.slice(i+1,followingIndex+1).some(l=>issues.some(x=>ocrLineKey(x.text)===ocrLineKey(l))))?{needsReview:true}:{})});
     if(following||continuation)i=following?followingIndex:i+1;
   }
   return meds;
+}
+
+function prescriptionKey(medicine){
+  return JSON.stringify(['name','strength','form','instructions'].map(key=>{
+    const text=String(medicine[key]||'').normalize('NFC').trim().toLowerCase().replace(/\s+/gu,' ').replace(/[.;]+$/u,'');
+    return key==='strength'?text.replace(/\s+/gu,'').replace(/,(?=\d)/gu,'.'):text;
+  }));
+}
+function uniquePrescriptions(rows,existing=[]){
+  const seen=new Set(existing.map(prescriptionKey));
+  return rows.filter(row=>{
+    const key=prescriptionKey(row);if(seen.has(key))return false;
+    seen.add(key);return true;
+  });
+}
+function prescriptionImport(raw,issues=[],allowStandalone=false){
+  const explicit=raw.split(/\r?\n/).some(line=>activeRxHeading.test(stripRxBullet(line))||visitPlanHeading.test(stripRxBullet(line)));
+  if(!explicit&&!allowStandalone)return {ready:[],pending:[],needsReview:false};
+  const rows=uniquePrescriptions(proposedMedicines(raw,issues));
+  const clear=value=>/[\p{L}\d]/u.test(value||'')&&!/[?？�]|неразборчив|неизвестн|уточнить|не\s+указан/iu.test(value);
+  const ready=explicit?rows.filter(m=>!m.needsReview&&[m.name,m.strength,m.instructions].every(clear)):[];
+  const pending=rows.filter(m=>!ready.includes(m));
+  return {ready,pending,needsReview:!rows.length||Boolean(pending.length)};
 }
 
 // Laboratory rows retain the values printed on the source. Values from this table
