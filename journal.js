@@ -242,7 +242,7 @@ async function saveUpload(form){
     profile.files=profile.files.filter(f=>!rows.includes(f));await Promise.allSettled(staged.map(f=>removeBlob(patient+'/'+f.id)));
     error.textContent='Не удалось сохранить комплект. Проверьте свободное место и повторите загрузку.';submit.disabled=false;delete form.dataset.busy;return;
   }
-  for(const [row,file] of accepted)if(row.intake){
+  for(const [row,file] of accepted)if(row.intake||row.visit&&row.category==='Заключения'&&(isPdf(file)||isPhoto(file)||isTextFile(file))){
     const job={patient,visit,row,status:'В очереди на распознавание'};jobs.set(row.id,job);
     workQueue=workQueue.then(async()=>{
       try{await readIntakeFile(row,file,job)}finally{jobs.delete(row.id);refreshIntake(patient,visit);if(patient===person.id)render()}

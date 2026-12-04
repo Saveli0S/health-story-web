@@ -170,7 +170,7 @@ function latestProfile() {
   return saved?{...current(),...saved}:current();
 }
 function visitSource(row) {
-  return row.category==='Назначения'&&(row.visitSource||row.visitImportRevision||!row.intake&&row.raw);
+  return row.visitSource||row.category==='Назначения'&&(row.visitImportRevision||!row.intake&&row.raw);
 }
 function sameVisit(row,doctors={}) {
   const profile=latestProfile(),lookup={...person.doctors,...Object.fromEntries(profile.addedDoctors.map(d=>[d.id,d.values])),...doctors};
@@ -297,6 +297,12 @@ function uid(){return globalThis.crypto?.randomUUID?.() || Date.now().toString(3
 function medicineSignature(m){
   return [m.name,m.strength,m.form,m.instructions].map(x=>String(x||'').toLocaleLowerCase('ru').replace(/\s+/g,' ').trim()).join('|');
 }
+function savedFilePrescriptions(file){return file.checked||file.lastConfirmed||file.rxImported?file.meds||[]:[]}
+function storedVisitPrescriptions(profile,id,exceptFile){
+  return [...(profile.addedVisits.find(v=>v[0]===id)?.[8]||[]),
+    ...profile.files.filter(f=>f.visit===id&&f.id!==exceptFile).flatMap(savedFilePrescriptions),
+    ...profile.changes.filter(c=>c.visit===id&&c.replacement).map(c=>c.replacement)];
+}
 function isActiveMed(m){return !m.period.closed&&!m.endedBy&&!m.continuedFrom}
 function prescribedForReview(id){
   const meds=[...(courseAt(id)?.meds||[])];
@@ -317,11 +323,11 @@ function courseAt(id){
   }):[];
   const fixtureIds=new Set(meds.map(m=>m.id));
   meds.push(...direct.filter(m=>!fixtureIds.has(m.id)));
-  for(const f of current().files)if(f.visit===id && (f.checked||f.lastConfirmed))meds.push(...(f.meds||[]));
+  for(const f of current().files)if(f.visit===id)meds.push(...savedFilePrescriptions(f));
   for(const c of current().changes)if(c.visit===id&&c.replacement)meds.push(c.replacement);
   const history=current().changes.filter(c=>c.source===id&&c.kind!=='continue');
   // Multiple pages can repeat an identical prescription. Keep the physician's decision as its stable identity.
-  const distinct=new Map(meds.map(m=>[medicineSignature(m),m]));
+  const distinct=new Map(meds.map(m=>[prescriptionKey(m),m]));
   const continued=current().changes.filter(c=>c.visit===id&&c.kind==='continue');
   return meds.length?{visit:id,meds:[...distinct.values()].map(m=>({...m,endedBy:history.find(c=>c.medId===m.id),continuedFrom:continued.find(c=>medicineSignature(c.before)===medicineSignature(m))?.source}))}:null;
 }

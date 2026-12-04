@@ -96,7 +96,7 @@ async function submitVisit(f,next){
   let decisions;try{decisions=readTherapyChanges(f,visit)}catch(e){f.querySelector('.error').textContent=e.message;return}
   const meds=medicineValues(f);
   if(val('clinic')){visit[8]=[];visit[9]=val('clinic')}
-  if(meds.length)visit[8]=meds.map(m=>({...m,period:emptyPeriod()}));
+  if(meds.length)visit[8]=uniquePrescriptions(meds).map(m=>m.documentPrescription?importedPrescription(m):({...m,period:emptyPeriod()}));
   const match=sameVisit(visit,doctor?{[doctor.id]:doctor.values}:{});
   if(match)return duplicateCard(f,'visit',match[0],'Открыть существующий визит');
   if(val('episode')==='new'){
@@ -115,14 +115,21 @@ async function submitVisit(f,next){
   const draftRows=archived?draftGroup(archived,profile):[],originals=draftRows.filter(d=>!d.manualOnly);
   const primary=originals.find(d=>d.id===photo?.main&&d.kind==='Назначения');
   const priorFiles=latestProfile().files;
-  const sourceMatch=primary?.sourceDigest&&priorFiles.find(f=>f.visitSource&&f.visit&&f.sourceDigest===primary.sourceDigest);
-  if(sourceMatch&&originals.every(source=>source.sourceDigest&&priorFiles.some(f=>f.visit===sourceMatch.visit&&f.sourceDigest===source.sourceDigest))){
+  const visitDigests=new Set(originals.filter(d=>['Назначения','Заключения','Рекомендации'].includes(d.kind)&&d.sourceDigest).map(d=>d.sourceDigest));
+  const sourceMatch=priorFiles.find(f=>f.visit&&visitSource(f)&&visitDigests.has(f.sourceDigest));
+  if(sourceMatch){
     return duplicateCard(f,'visit',sourceMatch.visit,'Открыть визит с этим комплектом');
   }
+  const known=[...(visit[8]||[])];
   const rows=originals.map(d=>{
-    const kind=d.kind||'Назначения',row={id:d.id,blobId:d.blobId,visit:visit[0],category:kind,name:d.name,type:d.type,date:visit[1],...(d.sourceDigest?{sourceDigest:d.sourceDigest}:{}),...(d.id===photo.main&&kind==='Назначения'?{visitSource:true}:{})};
+    const kind=d.kind||'Назначения',row={id:d.id,blobId:d.blobId,visit:visit[0],category:kind,name:d.name,type:d.type,date:visit[1],...(d.sourceDigest?{sourceDigest:d.sourceDigest}:{}),...(d.id===primary?.id?{visitSource:true}:{})};
     if(d.issues?.length)row.issues=d.issues;
     if(['Назначения','Рекомендации'].includes(kind))Object.assign(row,{intake:true,raw:d.raw||'',transcription:d.transcription,visitImportRevision:d.visitImportRevision,proposed:kind==='Рекомендации'?[]:d.proposed||[],readError:d.readError,checked:false,meds:[]});
+    if(['Назначения','Заключения','Рекомендации'].includes(kind)&&d.state==='read'&&
+       applyImportedPrescriptions(row,d.transcription??d.raw??'',d.issues||[],known)){
+      row.raw=d.raw||'';row.transcription=d.transcription;row.visitImportRevision=visitImportRevision;
+      known.push(...row.meds);
+    }
     if(kind==='Лаборатория'&&(d.raw||d.labDraft)){row.labRaw=d.raw||'';row.labDraft=d.labDraft||parseLabText(d.raw,d.name)}
     return row;
   });
@@ -141,10 +148,10 @@ async function submitVisit(f,next){
   if(doctor)person.doctors[doctor.id]=doctor.values;
   person.visits.unshift(visit);person.visits.sort((a,b)=>b[1].localeCompare(a[1]));
   render();routes=[{name:'visit',id:visit[0]}];
-  const first=rows.find(r=>r.intake)||rows.find(r=>r.category==='Лаборатория');
+  const first=rows.find(r=>r.intake&&!r.checked)||rows.find(r=>r.category==='Лаборатория');
   if(first){routes.push({name:'intake',id:visit[0]});go(first.intake?'verifyFile':'verifyLab',first.id)}
   else if(next==='attach')go('intake',visit[0]);
-  else if(prescribedForReview(visit[0]).length)startReview(visit[0]);
+  else if(!photo&&prescribedForReview(visit[0]).length)startReview(visit[0]);
   else displayRoute();
 }
 function intakeFiles(visit){return current().files.filter(f=>f.visit===visit&&f.intake)}
@@ -161,7 +168,7 @@ function intakeFileRows(visit){
   const waiting=[...jobs.values()].filter(j=>j.visit===visit&&j.patient===person.id&&!files.some(f=>f.id===j.row.id));
   files.push(...waiting.map(j=>j.row));
   return files.map(f=>{
-    const job=jobs.get(f.id),status=job?.status||(f.checked?'Сверено':f.readError?'Нужна ручная сверка':f.raw?'Проверьте распознанное':'Требует сверки');
+    const job=jobs.get(f.id),status=job?.status||(f.checked?(f.rxImported?'Назначения распознаны':'Сверено'):f.readError?'Нужна ручная сверка':f.raw?'Проверьте распознанное':'Требует сверки');
     return '<div class="intake-file">'+icon('clip')+'<div><strong>'+esc(f.name)+'</strong><small data-file-status="'+esc(f.id)+'">'+esc(status)+'</small></div>'+
       (job?'':act('verifyFile',f.checked?'Посмотреть':'Сверить',f.id,'button secondary'))+'</div>';
   }).join('');
@@ -191,7 +198,7 @@ function showIntake(visit){
     ${documentRows?'<h4>Документы</h4>'+documentRows:''}
     ${act('visitLinksEditor','Выбрать из профиля',visit,'button secondary','clip')}</section>
     <div id="intake-list">${intakeFileRows(visit)}${pending.map(f=>resultRow('verifyLab',f.id,f.name,'Сверить лабораторный бланк','lab')).join('')}</div>
-    ${busy||reviewFiles.length?`<p class="hint" role="status">${busy?'Идёт локальное распознавание.':'Сверено документов: '+done+' из '+reviewFiles.length+'.'}</p>`:''}
+    ${busy||reviewFiles.length?`<p class="hint" role="status">${busy?'Идёт локальное распознавание.':'Обработано документов: '+done+' из '+reviewFiles.length+'.'}</p>`:''}
     <div class="upload-zone"><span class="upload-icon">${icon('clip')}</span><strong>Добавить документы</strong>
     ${act('upload','Выбрать документы','rx:'+visit,'button primary','clip')}
     <p class="hint">Можно выбрать несколько файлов. Распознавание выполняется на устройстве.</p>
@@ -244,21 +251,39 @@ function enqueueFiles(visit,files,category='Назначения'){
 async function readIntakeFile(row,blob,job){
   try{
     const issues=[];
-    row.raw=await recognizeDocument(blob,isPdf(row)||isPdf(blob),msg=>{
+    const raw=await recognizeDocument(blob,isPdf(row)||isPdf(blob),msg=>{
       job.status=msg;
       if(person.id===job.patient){
         const status=document.querySelector('[data-file-status="'+row.id+'"]');
         if(status)status.textContent=msg;
       }
     },issues,{pdfRows:row.category==='Лаборатория'});
-    row.issues=issues;
+    const profile=prototypeState.profiles[job.patient];
+    if(!profile?.files.includes(row))return;
+    const known=[...storedVisitPrescriptions(profile,row.visit,row.id),...(row.meds||[])];
+    if(!applyImportedPrescriptions(row,raw,issues,known)&&!row.intake)return;
+    row.raw=raw;row.issues=issues;
     row.visitImportRevision=visitImportRevision;
-    row.proposed=row.category==='Рекомендации'?[]:proposedMedicines(row.raw,issues);
     row.readError=row.raw?'':'Текст не удалось прочитать. Сверьте оригинал и введите назначение вручную.';
   }catch{
     row.readError='Не удалось прочитать документ. Можно повторить распознавание или внести назначение вручную.';
   }
   if(!saveState())intakeErrors.set(job.patient+'/'+job.visit,'Для распознанного текста не хватило места. Оригинал сохранён.');
+}
+function importedPrescription(medicine){
+  const {needsReview,documentPrescription,...fields}=medicine;
+  return {...fields,period:{...emptyPeriod(),closed:true,unknown:true,unconfirmed:true}};
+}
+function applyImportedPrescriptions(row,text,issues,known){
+  const result=prescriptionImport(text,issues,row.category==='Назначения');
+  if(!result.ready.length&&!result.pending.length&&row.category!=='Назначения')return false;
+  const meds=uniquePrescriptions(result.ready,known).map(importedPrescription);
+  row.meds=[...(row.meds||[]),...meds];
+  row.proposed=result.pending;
+  row.intake=true;
+  row.rxImported=Boolean(row.meds.length);
+  row.checked=!result.needsReview&&!recommendationText(text);
+  return true;
 }
 async function retryRecognition(id){
   const row=current().files.find(f=>f.id===id);if(!row||row.checked||jobs.has(id))return;
@@ -280,7 +305,7 @@ async function addExample(visit,button){
   finally{button.disabled=false}
 }
 function medicineInputs(m,allowUnspecified=false,removable=true){
-  return `<fieldset class="rx-inputs" data-med="${esc(m.id||uid())}"><legend>Препарат</legend>
+  return `<fieldset class="rx-inputs" data-med="${esc(m.id||uid())}" ${m.documentPrescription?'data-document-prescription':''}><legend>Препарат</legend>
     <div class="intake-pair"><label>Название<input name="drug" maxlength="120" value="${esc(m.name)}" required></label>
     <label>Дозировка<input name="strength" maxlength="100" value="${esc(m.strength)}" ${allowUnspecified||m.strengthUnspecified?'':'required'} placeholder="Как в назначении"></label></div>
     ${allowUnspecified||m.strengthUnspecified?`<label class="unknown"><input type="checkbox" name="strengthUnspecified" ${m.strengthUnspecified?'checked':''}>Дозировка не указана в назначении</label>`:''}
@@ -300,8 +325,8 @@ function showVerification(id){
   const f=current().files.find(file=>file.id===id);if(!f||jobs.has(id))return;
   const clinical=f.transcription??f.raw??'';
   const auto=!f.checked&&!f.lastConfirmed&&f.visitImportRevision!==visitImportRevision&&f.category==='Назначения'&&clinical;
-  const meds=f.checked?f.meds:(f.draft?.meds??(auto?proposedMedicines(clinical,f.issues||[]):f.proposed)??[]);
-  const rec=f.category==='Рекомендации';
+  const meds=f.checked?(f.meds||[]):f.draft?.meds??uniquePrescriptions([...(f.meds||[]),...((auto?proposedMedicines(clinical,f.issues||[]):f.proposed)||[])]);
+  const rec=f.category==='Рекомендации'&&!meds.length&&!f.rxImported;
   const historical=historyMedicationLines(clinical);
   openPanel(visitById(f.visit)[2],rec?'Сверить рекомендации врача':'Сверка назначения',workflowSteps(2)+`<p class="dialog-sub">${esc(f.name)}. ${rec?'Сверьте текст указаний врача по оригиналу.':'Сверьте название, дозировку и схему.'} Неразборчивую запись можно отложить до уточнения у врача.</p>
 
@@ -364,6 +389,7 @@ function medicineValues(form){
   return [...form.querySelectorAll('[data-med]')].map(row=>{
     const result={id:row.dataset.med};
     for(const [field,name] of [['name','drug'],['strength','strength'],['form','form'],['instructions','instructions']])result[field]=row.querySelector('[name="'+name+'"]').value.trim();
+    if(row.hasAttribute('data-document-prescription'))result.documentPrescription=true;
     if(!result.strength&&row.querySelector('[name=strengthUnspecified]')?.checked)result.strengthUnspecified=true;
     return result;
   });
@@ -402,7 +428,7 @@ function prescriptionSlot(profile,visit,id){
   const change=profile.changes.findLast(c=>c.visit===visit&&c.replacement?.id===id);
   if(change)return {container:change,key:'replacement'};
   for(const f of profile.files.slice().reverse()){
-    if(f.visit!==visit||!(f.checked||f.lastConfirmed))continue;
+    if(f.visit!==visit||!(f.checked||f.lastConfirmed||f.rxImported))continue;
     const index=f.meds?.findIndex(m=>m.id===id)??-1;
     if(index>=0)return {container:f.meds,key:index};
   }
@@ -492,11 +518,13 @@ function storeVerification(form,defer=false){
     if(missing){position.med=missing.id;position.field='strength'}
     file.draft={...values,position};file.checked=false;
   }else{
-    file.meds=values.meds.map(m=>{
+    const known=storedVisitPrescriptions(current(),file.visit,file.id);
+    if(person.course?.visit===file.visit)known.push(...person.course.meds.map((m,i)=>({...m,...medicineDetails[i]})));
+    file.meds=uniquePrescriptions(values.meds,known).map(m=>{
       const old=file.meds.find(row=>row.id===m.id)||{};
-      return {...applyPrescriptionFields(old,m),period:old.period||emptyPeriod()};
+      return {...applyPrescriptionFields(old,m),period:old.period||importedPrescription(m).period};
     });
-    file.recommendation=values.recommendation;file.context=values.context;file.checked=true;file.lastConfirmed=new Date().toISOString();delete file.draft;
+    file.recommendation=values.recommendation;file.context=values.context;file.checked=true;file.lastConfirmed=new Date().toISOString();delete file.draft;delete file.proposed;delete file.rxImported;
   }
   if(!saveState()){
     Object.keys(file).forEach(key=>delete file[key]);Object.assign(file,before);
