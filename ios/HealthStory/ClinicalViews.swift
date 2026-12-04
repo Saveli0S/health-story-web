@@ -588,7 +588,8 @@ struct Prevention:View {
     @State private var error:String?
     @State private var validation=JournalFormValidation()
     var body:some View {
-        let list=entries(journal.profile(owner),"prevention")
+        let profile=journal.profile(owner)
+        let list=entries(profile,"prevention"), files=entries(profile,"files")
         let issues=[
             key.isEmpty ? JournalFieldIssue.required("prevention-name",name,"Введите название.") : nil,
             done && planned && dayString(actual)>dayString(next) ?
@@ -599,7 +600,10 @@ struct Prevention:View {
             ForEach(list.indices,id:\.self){i in let r=list[i];Section(caption(r,"title")){
                 if !caption(r,"next").isEmpty {LabeledContent("Следующая дата",value:caption(r,"next"))}
                 if !caption(r,"period").isEmpty {Text(caption(r,"period"))}
-                ForEach(entries(r,"history").indices,id:\.self){j in Text("Выполнено · "+caption(entries(r,"history")[j],"date"))}
+                let history=entries(r,"history")
+                ForEach(history.indices,id:\.self){j in
+                    completionRow(history[j], kind: caption(r,"kind"), files: files)
+                }
                 if journal.editable {Button("Отметить выполнение"){key=caption(r,"id");name=caption(r,"title");kind=caption(r,"kind");period=caption(r,"period");done=true;planned=false;note="";edit=true}}
             }}
             if journal.editable {Button("Добавить прививку или процедуру"){key="";name="";kind="vaccine";period="";planned=false;done=false;note="";edit=true}}
@@ -623,5 +627,28 @@ struct Prevention:View {
                 if let i=records.firstIndex(where:{caption($0,"id")==key}){records[i]=r}else{records.append(r)};p["prevention"]=records
             };edit=false}catch{self.error=error.localizedDescription}}.disabled(journal.busy || !journal.editable)
         }.journalValidation(validation).onAppear{validation=JournalFormValidation();error=nil}.navigationTitle("Профилактика")}}
+    }
+
+    @ViewBuilder private func completionRow(_ event: JournalObject, kind: String, files: [JournalObject]) -> some View {
+        let date = "Выполнено · " + caption(event, "date")
+        let source = caption(event, "source")
+        if source.hasPrefix("file:"), let file = files.first(where: {
+            "file:" + caption($0, "id") == source && $0["examDraft"] == nil
+        }) {
+            let name = caption(file, "name")
+            NavigationLink {
+                DeviceAttachment(journal: journal, owner: owner, id: caption(file, "id"), name: name)
+            } label: {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(date)
+                    Label(kind == "vaccine" ? "Открыть свидетельство" : "Открыть документ", systemImage: "paperclip")
+                        .font(.subheadline)
+                        .foregroundStyle(JournalTheme.green)
+                }
+            }
+            .accessibilityHint(name)
+        } else {
+            Text(date)
+        }
     }
 }

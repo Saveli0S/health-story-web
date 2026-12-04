@@ -18,11 +18,16 @@ function preventionListing(query=''){
 }
 function preventionOptions(selected=''){
   const options=[...person.visits.map(v=>['visit:'+v[0],v[2]+' · '+preventionDate(v[1])]),
-    ...labs().map(f=>['lab:'+f.id,reportInfo(f).name+' · '+preventionDate(reportInfo(f).date)])];
+    ...labs().map(f=>['lab:'+f.id,'Анализ · '+reportInfo(f).name+' · '+preventionDate(reportInfo(f).date)]),
+    ...allFiles().map(f=>['file:'+f.id,'Документ · '+f.name])];
   return '<option value="">Без привязки</option>'+options.map(([key,label])=>'<option value="'+esc(key)+'" '+(key===selected?'selected':'')+'>'+esc(label)+'</option>').join('');
 }
-function eventSource(link){
+function eventSource(link,kindOfPrevention){
   if(!link)return '';
+  if(link.startsWith('file:')){
+    const file=allFiles().find(f=>f.id===link.slice(5));
+    return file?act('file',kindOfPrevention==='vaccine'?'Открыть свидетельство':'Открыть документ',file.id,'chip-link','clip'):'';
+  }
   const [kind,id]=link.split(':');
   const label=kind==='visit'?visitById(id)?.[2]:kind==='lab'?labs().find(l=>l.id===id):null;
   if(!label)return '';
@@ -32,7 +37,7 @@ function preventCard(id){
   const p=current().prevention.find(p=>p.id===id);
   if(!p){openPanel(person.name,'Профилактика','<p>Запись удалена из профиля.</p>');return}
   const history=p.history.slice().reverse().map(h=>'<div class="note"><strong>'+esc(preventionDate(h.date))+'</strong>'+
-    (h.note?'<p>'+esc(h.note)+'</p>':'')+eventSource(h.source)+(readOnly?'':act('completePrevent','Исправить выполнение',p.id+':'+h.id,'text-button','edit'))+'</div>').join('');
+    (h.note?'<p>'+esc(h.note)+'</p>':'')+eventSource(h.source,p.kind)+(readOnly?'':act('completePrevent','Исправить выполнение',p.id+':'+h.id,'text-button','edit'))+'</div>').join('');
   openPanel(preventionKinds[p.kind],p.title,tagStrip('prevent',p.id)+'<div class="summary-sheet"><strong>'+esc(scheduleLabel(p))+'</strong>'+
     (p.period?'<p>Периодичность · '+esc(p.period)+'</p>':'')+'</div>'+(p.note?'<p>'+esc(p.note)+'</p>':'')+
     '<div class="visit-options">'+(readOnly?'':act('completePrevent','Отметить выполнение',id,'button primary','check')+
@@ -45,7 +50,7 @@ function preventionForm(id){
   const options=Object.entries(preventionKinds).map(([k,v])=>'<option value="'+k+'" '+(row?.kind===k?'selected':'')+'>'+v+'</option>').join('');
   openPanel(person.name,row?'Изменить запись':'Новая запись профилактики',`<form id="prevention-form" data-id="${esc(id)}" class="edit-form">
     <label>Вид записи<select name="kind">${options}</select></label><label>Название<input required name="title" maxlength="120" value="${esc(row?.title)}" placeholder="Название прививки, анализа или процедуры"></label>
-    ${row?'':'<label>Дата выполнения, если уже пройдено<input type="date" name="done" max="'+todayLocal()+'"></label><label>Связанный визит или бланк для выполненной записи<select name="source">'+preventionOptions()+'</select></label>'}
+    ${row?'':'<label>Дата выполнения, если уже пройдено<input type="date" name="done" max="'+todayLocal()+'"></label><label>Визит, анализ или документ<select name="source">'+preventionOptions()+'</select></label>'}
     <div class="intake-pair"><label>Следующая плановая дата<input type="date" name="next" value="${esc(row?.next)}"></label><label>Периодичность по вашему плану<input maxlength="100" name="period" value="${esc(row?.period)}" placeholder="Например, раз в год"></label></div>
     <label>Примечание<textarea maxlength="1200" name="note">${esc(row?.note)}</textarea></label>
     <p class="error" role="alert"></p><button class="button primary">Сохранить запись</button></form>`);
@@ -57,7 +62,7 @@ function completePrevent(key){
   if(eventId&&!event)return;
   openPanel(p.title,event?'Исправить выполнение':'Отметить выполнение',`<form id="prevent-event" data-id="${esc(id)}" data-event="${esc(eventId)}" class="edit-form">
     <label>Дата выполнения<input required type="date" name="done" max="${todayLocal()}" value="${esc(event?.date||todayLocal())}"></label>
-    <label>Связанный визит или бланк<select name="source">${preventionOptions(event?.source)}</select></label>
+    <label>Визит, анализ или документ<select name="source">${preventionOptions(event?.source)}</select></label>
     <label>Заметка о выполнении<textarea name="eventNote" maxlength="800">${esc(event?.note)}</textarea></label>
     <label>Следующая плановая дата<input type="date" name="next" value="${event||p.next>todayLocal()?esc(p.next):''}"></label>
     <p class="error" role="alert"></p><button class="button primary">Сохранить выполнение</button></form>`);
@@ -65,7 +70,7 @@ function completePrevent(key){
 function preventionFieldRules(form,add){
   const {done,next,source,kind}=form.elements;
   if(kind&&!Object.hasOwn(preventionKinds,kind.value))add(kind,'Выберите вид записи.');
-  if(source?.value&&!done?.value)add(done,'Укажите дату выполнения для выбранного визита или бланка.');
+  if(source?.value&&!done?.value)add(done,'Укажите дату выполнения для выбранного источника.');
   const events=current().prevention.find(p=>p.id===form.dataset.id)?.history||[];
   const last=events.filter(h=>h.id!==form.dataset.event).at(-1)?.date||'';
   if(next.value&&(next.value<done?.value||next.value<last))add(next,'Следующая дата должна быть не раньше выполненного обследования.');

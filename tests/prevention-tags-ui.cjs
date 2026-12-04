@@ -46,6 +46,17 @@ async function exercise(mobile){
     assert.equal(await dialog.locator('.note').count(),2);assert.match(await dialog.locator('.note').first().innerText(),/17 янв/);
     await action('close');
     await open('');await action('medical',main);await dialog.getByText('Флюорография',{exact:true}).click();assert.equal(await dialog.locator('.note').count(),2);await action('close');
+    step='Свидетельство из записи о прививке';
+    await open('?section=labs&view=prevention');await action('editPrevent',main);
+    await field('kind').selectOption('vaccine');await field('title').fill('Учебная прививка');await field('done').fill('2025-11-03');
+    await field('source').selectOption('file:eye-note');await submit();
+    await dialog.getByRole('button',{name:'Открыть свидетельство',exact:true}).click();
+    await dialog.getByRole('heading',{name:'Копия заключения офтальмолога',exact:true}).waitFor();
+    await dialog.locator('#file-paper img').waitFor();
+    assert.ok(await dialog.locator('#file-paper img').evaluate(image=>image.decode().then(()=>image.naturalWidth)));
+    await action('back');await dialog.getByRole('button',{name:'Исправить выполнение',exact:true}).click();
+    assert.equal(await field('source').inputValue(),'file:eye-note');await submit();
+    await dialog.getByRole('button',{name:'Открыть свидетельство',exact:true}).waitFor();await action('close');
     step='Выбор источников';
     await open('?section=consults&new=consultation');
     await dialog.locator('.prompt-picker summary').click();
